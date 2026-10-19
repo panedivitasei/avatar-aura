@@ -30,7 +30,7 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// `%USERPROFILE%\Documents\ReXGlue`, the shared workspace of the editor tools.
+/// `Documents/JMstudios/userdata`, the user-data root every JMstudios title reads.
 pub fn userdata() -> PathBuf {
     if let Some(configured) = std::env::var_os("AVATAR_AURA_USERDATA") {
         return expand(&configured.to_string_lossy());
@@ -44,7 +44,7 @@ pub fn userdata() -> PathBuf {
 
 fn asset_roots() -> Vec<PathBuf> {
     vec![
-        userdata().join("avatarpack"),
+        userdata().join("Avatar").join("Asset Pack"),
         assets_dir(),
         exe_dir(),
     ]
@@ -55,9 +55,9 @@ pub fn jmstudios_dir() -> PathBuf {
     home_dir().unwrap_or_default().join("Documents").join("JMstudios")
 }
 
-/// `Documents/JMstudios/userdata/avatar`, where the Avatar Editor recomp keeps the saved avatar.
+/// `Documents/JMstudios/userdata/Avatar/Manifest`, where the Avatar Editor recomp keeps the saved avatar.
 pub fn shared_avatar_dir() -> PathBuf {
-    jmstudios_dir().join("userdata").join("avatar")
+    jmstudios_dir().join("userdata").join("Avatar").join("Manifest")
 }
 
 pub fn default_manifest() -> String {
@@ -74,10 +74,10 @@ pub fn default_pack() -> String {
         .unwrap_or_default()
 }
 
+/// The shared `userdata/Avatar/Closet`, else a `closet` folder in an asset root.
 pub fn default_closet() -> String {
-    asset_roots()
-        .into_iter()
-        .map(|r| r.join("closet"))
+    std::iter::once(userdata().join("Avatar").join("Closet"))
+        .chain(asset_roots().into_iter().map(|r| r.join("closet")))
         .find(|p| p.is_dir())
         .map(|p| p.display().to_string())
         .unwrap_or_default()

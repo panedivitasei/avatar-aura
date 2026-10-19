@@ -25,11 +25,11 @@ pub fn run_from_args(argv: &[String]) -> anyhow::Result<i32> {
         Some(out) => PathBuf::from(out),
         None => manifest_dir.join("export"),
     };
-    // Defaults follow the shared userdata layout: ...\userdata\avatars\avatar_manifest.bin next to
-    // ...\userdata\avatarpack\AvatarAssetPack.toc.
+    // Defaults follow the shared userdata layout: ...\Avatar\Manifest\avatar_manifest.bin beside
+    // ...\Avatar\Asset Pack\AvatarAssetPack.toc and ...\Avatar\Closet.
+    let avatar_dir = manifest_dir.parent().unwrap_or(Path::new("")).to_path_buf();
     if a.toc.as_os_str().is_empty() {
-        let userdata = manifest_dir.parent().unwrap_or(Path::new(""));
-        let cand = userdata.join("avatarpack").join("AvatarAssetPack.toc");
+        let cand = avatar_dir.join("Asset Pack").join("AvatarAssetPack.toc");
         if cand.exists() {
             a.toc = cand;
         }
@@ -46,8 +46,10 @@ pub fn run_from_args(argv: &[String]) -> anyhow::Result<i32> {
         }
     }
     if a.closet.as_os_str().is_empty() {
-        let cand = pack_dir.join("closet");
-        if cand.is_dir() {
+        if let Some(cand) = [avatar_dir.join("Closet"), pack_dir.join("closet")]
+            .into_iter()
+            .find(|c| c.is_dir())
+        {
             a.closet = cand;
         }
     }

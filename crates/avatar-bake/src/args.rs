@@ -81,10 +81,11 @@ impl Default for Args {
 }
 
 pub const USAGE: &str = "avatarextract --avatar <avatar_manifest.bin> <out_dir> [options]
-  --toc <AvatarAssetPack.toc>          (default: next to the manifest's
-                                        userdata: ..\\avatarpack\\AvatarAssetPack.toc)
+  --toc <AvatarAssetPack.toc>          (default: beside the manifest's folder:
+                                        ..\\Asset Pack\\AvatarAssetPack.toc)
   --legacy-toc <AvatarAssetPackLegacyV1.toc>
-  --closet <dir>                       (default: <pack_dir>\\closet)
+  --closet <dir>                       (default: ..\\Closet beside the manifest's
+                                        folder, else <pack_dir>\\closet)
   --skeleton-version 1|2               (default 2 = Kinect-era titles)
   --no-scale                           ignore height/weight factors
   --no-prop                            skip the carryable
