@@ -5,8 +5,8 @@ Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://gith
 **Export**
 - Load your saved avatar and preview it with materials and animations.
 - Plays every AE face and body animation. 
-- Mouth, eyes and brow expressions, rendered from your own avatar.
-- Pose your avatar without an external app.
+- Mouth, eyes and brow expressions, rendered from your avatar.
+- Pose your avatar within the app.
 - Export your avatar to a common format. 
 
 **Import**
