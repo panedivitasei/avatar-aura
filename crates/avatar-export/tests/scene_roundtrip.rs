@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use avatar_export::scene::Scene;
+use avatar_export::scene::{Joint, Scene, Skeleton};
 
 fn fixtures() -> Option<PathBuf> {
     let root = std::env::var("AVATAR_AURA_FIXTURES")
@@ -26,4 +26,16 @@ fn golden_avatar_json_round_trips() {
     assert_eq!(scene.animations.len(), 44);
     let again = Scene::from_json(&scene.to_json().unwrap()).unwrap();
     assert_eq!(scene, again);
+}
+
+#[test]
+fn prop_skeleton_parses_without_version_bind_world_or_scale() {
+    let skeleton: Skeleton = serde_json::from_str(
+        r#"{"joints":[{"name":"prop_joint_0","parent":-1,"rest_world":[0,0,0],"rest_world_rot":[0,0,0,1],"rest_local":[0,0,0]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(skeleton.version, 0);
+    let joint: &Joint = &skeleton.joints[0];
+    assert_eq!(joint.bind_world, [0.0; 3]);
+    assert_eq!(joint.scale, [1.0; 3]);
 }

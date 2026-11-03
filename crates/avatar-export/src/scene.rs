@@ -73,6 +73,8 @@ pub struct AvatarInfo {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Skeleton {
+    /// The prop skeleton carries no version.
+    #[serde(default)]
     pub version: u32,
     pub joints: Vec<Joint>,
 }
@@ -82,12 +84,19 @@ pub struct Joint {
     pub name: String,
     /// -1 for the root.
     pub parent: i32,
+    /// Prop joints carry neither `bind_world` nor `scale`.
+    #[serde(default)]
     pub bind_world: [f32; 3],
     pub rest_world: [f32; 3],
     /// Quaternion x, y, z, w.
     pub rest_world_rot: [f32; 4],
     pub rest_local: [f32; 3],
+    #[serde(default = "unit_scale")]
     pub scale: [f32; 3],
+}
+
+fn unit_scale() -> [f32; 3] {
+    [1.0; 3]
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
