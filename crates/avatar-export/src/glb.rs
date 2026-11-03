@@ -139,6 +139,8 @@ pub fn write_glb(avatar: &Avatar, rig: &Rig, out_path: &Path, opts: &GlbOptions)
         if opts.mask_alpha && md.alpha_mask {
             mat.insert("alphaMode".into(), json!("MASK"));
             mat.insert("alphaCutoff".into(), json!(0.5));
+        } else if md.has_alpha && !md.alpha_mask {
+            mat.insert("alphaMode".into(), json!("BLEND"));
         }
         materials.push(Value::Object(mat));
         mat_index.insert(mi, materials.len() - 1);
