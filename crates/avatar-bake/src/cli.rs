@@ -25,11 +25,11 @@ pub fn run_from_args(argv: &[String]) -> anyhow::Result<i32> {
         Some(out) => PathBuf::from(out),
         None => manifest_dir.join("export"),
     };
-    // Defaults follow the shared userdata layout: ...\Avatar\Manifest\avatar_manifest.bin beside
-    // ...\Avatar\Asset Pack\AvatarAssetPack.toc and ...\Avatar\Closet.
+    // Defaults follow the installed layout: the AE recomp's assets\avatarpack and ...\Avatar\Closet beside the manifest.
     let avatar_dir = manifest_dir.parent().unwrap_or(Path::new("")).to_path_buf();
     if a.toc.as_os_str().is_empty() {
-        let cand = avatar_dir.join("Asset Pack").join("AvatarAssetPack.toc");
+        let documents = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Documents");
+        let cand = documents.join(r"JMstudios\Avatar Editor\assets\avatarpack\AvatarAssetPack.toc");
         if cand.exists() {
             a.toc = cand;
         }

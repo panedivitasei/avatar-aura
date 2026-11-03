@@ -30,9 +30,12 @@ impl Default for FormatFlags {
 #[serde(default)]
 pub struct Settings {
     pub manifest: String,
-    pub pack: String,
+    /// Folder holding AvatarAssetPack.toc and AvatarAssetPackLegacyV1.toc; older files stored the main TOC itself.
+    #[serde(alias = "pack")]
+    pub packs: String,
     pub closet: String,
-    pub anim_dir: String,
+    /// The AvatarEditorRecomp assets folder, read for the stock clips.
+    pub recomp_assets: String,
     pub output: String,
     pub import_closet: String,
     /// Picked per import, never remembered.
@@ -62,18 +65,48 @@ impl Settings {
     }
 
     pub fn fill_defaults(&mut self) {
+        // A remembered path that is gone falls back to the default instead of failing the load.
+        for field in [
+            &mut self.manifest,
+            &mut self.packs,
+            &mut self.closet,
+            &mut self.recomp_assets,
+            &mut self.import_closet,
+        ] {
+            if !field.is_empty() && !paths::expand(field).exists() {
+                field.clear();
+            }
+        }
         if self.manifest.is_empty() {
             self.manifest = paths::default_manifest();
         }
-        if self.pack.is_empty() {
-            self.pack = paths::default_pack();
+        let packs = paths::expand(&self.packs);
+        if packs.is_file() {
+            self.packs = packs.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        }
+        if self.recomp_assets.is_empty() {
+            self.recomp_assets = paths::default_recomp_assets(&self.packs);
+        }
+        let recomp = paths::expand(&self.recomp_assets);
+        if self.packs.is_empty() {
+            self.packs = [recomp.join(paths::AE_PACK_DIR), recomp.clone()]
+                .into_iter()
+                .find(|d| d.join(paths::PACK_TOC).is_file())
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(paths::default_packs);
         }
         if self.closet.is_empty() {
-            self.closet = paths::default_closet();
+            let closet = recomp.join("closet");
+            self.closet = if closet.is_dir() { closet.display().to_string() } else { paths::default_closet() };
         }
         if self.import_closet.is_empty() {
             self.import_closet = paths::default_closet();
         }
+    }
+
+    /// The main pack TOC inside the packs folder.
+    pub fn pack_toc(&self) -> PathBuf {
+        paths::expand(&self.packs).join(paths::PACK_TOC)
     }
 
     pub fn save(&self) -> anyhow::Result<()> {

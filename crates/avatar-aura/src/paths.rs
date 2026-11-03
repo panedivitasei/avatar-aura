@@ -2,9 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use include_dir::{include_dir, Dir};
-
-static BUNDLED: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets");
+/// The recomp file whose presence marks an AvatarEditorRecomp assets folder.
+pub const RECOMP_MARKER: &str = "Look.AvatarAnimation";
+pub const PACK_TOC: &str = "AvatarAssetPack.toc";
+pub const LEGACY_TOC: &str = "AvatarAssetPackLegacyV1.toc";
+/// The folder inside the AE recomp's assets that holds the asset pack TOCs.
+pub const AE_PACK_DIR: &str = "avatarpack";
 
 /// Trims blanks and surrounding quotes, and expands a leading `~`.
 pub fn expand(value: &str) -> PathBuf {
@@ -42,12 +45,32 @@ pub fn userdata() -> PathBuf {
         .unwrap_or(shared)
 }
 
+/// The installed layout (`Avatar/<sub>`) first, then the flat folder dev builds use.
+fn avatar_dirs(installed: &str, flat: &[&str]) -> Vec<PathBuf> {
+    let root = userdata();
+    std::iter::once(root.join("Avatar").join(installed))
+        .chain(flat.iter().map(|f| root.join(f)))
+        .collect()
+}
+
+/// The installed AE's `avatarpack` folder first, then the recomp assets themselves and the exe folder.
 fn asset_roots() -> Vec<PathBuf> {
-    vec![
-        userdata().join("Avatar").join("Asset Pack"),
-        assets_dir(),
-        exe_dir(),
-    ]
+    let recomp = recomp_install_assets();
+    vec![recomp.join(AE_PACK_DIR), recomp, exe_dir()]
+}
+
+/// `Documents/JMstudios/Avatar Editor/assets`, where JMinstaller puts the recomp's game files.
+fn recomp_install_assets() -> PathBuf {
+    jmstudios_dir().join("Avatar Editor").join("assets")
+}
+
+/// The AvatarEditorRecomp assets folder: the install, else the packs folder when it carries the recomp files.
+pub fn default_recomp_assets(packs: &str) -> String {
+    [recomp_install_assets(), expand(packs)]
+        .into_iter()
+        .find(|d| d.join(RECOMP_MARKER).is_file())
+        .map(|d| d.display().to_string())
+        .unwrap_or_default()
 }
 
 /// `Documents/JMstudios`, the user-data tree every JMstudios recomp reads.
@@ -55,30 +78,34 @@ pub fn jmstudios_dir() -> PathBuf {
     home_dir().unwrap_or_default().join("Documents").join("JMstudios")
 }
 
-/// `Documents/JMstudios/userdata/Avatar/Manifest`, where the Avatar Editor recomp keeps the saved avatar.
-pub fn shared_avatar_dir() -> PathBuf {
-    jmstudios_dir().join("userdata").join("Avatar").join("Manifest")
-}
-
+/// The saved avatar: `userdata/Avatar/Manifest` for installs, `userdata/avatar` or `avatars` for dev builds.
 pub fn default_manifest() -> String {
-    let manifest = shared_avatar_dir().join("avatar_manifest.bin");
-    if manifest.is_file() { manifest.display().to_string() } else { String::new() }
+    avatar_dirs("Manifest", &["avatar", "avatars"])
+        .into_iter()
+        .map(|d| d.join("avatar_manifest.bin"))
+        .find(|m| m.is_file())
+        .map(|m| m.display().to_string())
+        .unwrap_or_default()
 }
 
-pub fn default_pack() -> String {
+/// The first asset root holding the main pack TOC.
+pub fn default_packs() -> String {
     asset_roots()
         .into_iter()
-        .map(|r| r.join("AvatarAssetPack.toc"))
-        .find(|p| p.is_file())
+        .find(|r| r.join(PACK_TOC).is_file())
         .map(|p| p.display().to_string())
         .unwrap_or_default()
 }
 
-/// The shared `userdata/Avatar/Closet`, else a `closet` folder in an asset root.
+/// The shared `userdata/Avatar/Closet`, else a `closet` folder in an asset root; one with an index wins.
 pub fn default_closet() -> String {
-    std::iter::once(userdata().join("Avatar").join("Closet"))
+    let candidates: Vec<PathBuf> = std::iter::once(userdata().join("Avatar").join("Closet"))
         .chain(asset_roots().into_iter().map(|r| r.join("closet")))
-        .find(|p| p.is_dir())
+        .collect();
+    candidates
+        .iter()
+        .find(|p| p.join("closet_index.tsv").is_file())
+        .or_else(|| candidates.iter().find(|p| p.is_dir()))
         .map(|p| p.display().to_string())
         .unwrap_or_default()
 }
@@ -97,49 +124,6 @@ pub fn cache_dir() -> PathBuf {
     project()
         .map(|p| p.cache_dir().to_path_buf())
         .unwrap_or_else(|| exe_dir().join("cache"))
-}
-
-/// The bundled `assets` folder: beside the executable when shipped that way, else the embedded copy unpacked into the cache.
-pub fn assets_dir() -> PathBuf {
-    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let beside = exe_dir().join("assets");
-        if beside.join("catalog.json").is_file() {
-            return beside;
-        }
-        let target = cache_dir().join(format!("assets-{}", env!("CARGO_PKG_VERSION")));
-        // A failed unpack leaves the folder partial; asset lookups then report the missing file.
-        let _ = unpack(&BUNDLED, &target);
-        target
-    })
-    .clone()
-}
-
-fn unpack(dir: &Dir<'_>, target: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(target)?;
-    for file in dir.files() {
-        let path = target.join(file.path());
-        let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() == file.contents().len() as u64);
-        if !fresh {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&path, file.contents())?;
-        }
-    }
-    for sub in dir.dirs() {
-        unpack(sub, target)?;
-    }
-    Ok(())
-}
-
-/// Embedded bytes of a bundled file, for data the UI needs before any disk access.
-pub fn bundled_bytes(relative: &str) -> Option<&'static [u8]> {
-    BUNDLED.get_file(relative).map(|f| f.contents())
-}
-
-pub fn asset(parts: &[&str]) -> PathBuf {
-    parts.iter().fold(assets_dir(), |p, part| p.join(part))
 }
 
 /// SanitizeName's byte classification: letters, digits, `_` and `-` survive, blanks become `_`.
@@ -171,11 +155,5 @@ mod tests {
         );
         assert_eq!(safe_name("mouth:3"), "mouth3");
         assert_eq!(safe_name("::"), "item");
-    }
-
-    #[test]
-    fn bundled_catalog_is_embedded() {
-        assert!(bundled_bytes("catalog.json").is_some());
-        assert!(bundled_bytes("mannequins/mannequin_male.amd").is_some());
     }
 }

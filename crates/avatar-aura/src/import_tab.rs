@@ -177,7 +177,7 @@ impl ImportTab {
         let (session, generation) = (self.session, self.preview_generation);
         let gpu = self.viewport.gpu();
         let cached = self.preview_scenes.get(&index).cloned();
-        let pack = paths::expand(&settings.pack);
+        let pack = settings.pack_toc();
         let dir = paths::cache_dir()
             .join("imports")
             .join(format!("{}-{session}", std::process::id()))

@@ -26,7 +26,8 @@ use crate::preview::{
 use crate::resolve::{custom_color_table, load_closet};
 use crate::skin::{build_joint_xforms, unpack_skin, BakedMesh, JointXform};
 use crate::textures::{
-    bake_batch, decode_texture_layer, shader_name, BakedMaterial, MaterialRecipe, Sampler, ShaderKind,
+    bake_batch, decode_texture_layer, image_has_alpha, is_translucent, shader_name, translucent_opacity,
+    BakedMaterial, MaterialRecipe, Sampler, ShaderKind,
 };
 use crate::util::{atof, atoi, lower};
 
@@ -119,6 +120,7 @@ pub fn build_prop_scene(bytes: &[u8], model: &Model) -> PropScene {
         for k in 0..3u32 {
             recipe.custom[k as usize] = usage_const.get(&(22 + k)).copied().unwrap_or(WHITE);
         }
+        recipe.opacity = translucent_opacity(b.shader_id, usage_const.get(&26));
         recipe.out_uv_layer = if recipe.color.img.is_some() {
             recipe.color.uv_layer
         } else {
@@ -137,13 +139,15 @@ pub fn build_prop_scene(bytes: &[u8], model: &Model) -> PropScene {
             ..Default::default()
         };
         let image = bake_batch(&mut recipe, &mut mesh.verts, &mut mesh.indices, 256, None);
-        let has_alpha = image.rgba.iter().skip(3).step_by(4).any(|&a| a < 128);
+        let blended = is_translucent(b.shader_id);
+        let has_alpha = image_has_alpha(&image, blended);
         let mat = BakedMaterial {
             name: format!("Prop_{bi}"),
             shader_id: b.shader_id,
             image: Rc::new(image),
             uv_layer: recipe.out_uv_layer,
             has_alpha,
+            blended,
             ..Default::default()
         };
         mesh.material = s.materials.len() as i32;

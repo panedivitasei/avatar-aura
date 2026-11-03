@@ -1,44 +1,21 @@
-// The bundled catalog.json (expression and clip names with thumbnails) and the clip list it seeds.
+// The clip list: the recomp's three stock animations by file, then every animation in the asset pack.
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use anyhow::Context;
+use avatar_bake::manifest::category;
+use avatar_formats::animation::load_option;
+use avatar_formats::Animation;
+use serde::{Deserialize, Serialize};
 
 use crate::paths;
 
-#[derive(Clone, Debug, Deserialize)]
-pub struct CatalogExpression {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct CatalogClip {
-    pub name: String,
-    pub fps: f64,
-    pub frames: u32,
-    pub thumb: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct Catalog {
-    pub expressions: Vec<CatalogExpression>,
-    pub clips: Vec<CatalogClip>,
-}
-
-impl Catalog {
-    /// The catalog beside the assets, else the embedded copy.
-    pub fn load() -> anyhow::Result<Self> {
-        let path = paths::asset(&["catalog.json"]);
-        let text = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => paths::bundled_bytes("catalog.json")
-                .ok_or_else(|| anyhow::anyhow!("catalog.json is missing"))?
-                .to_vec(),
-        };
-        Ok(serde_json::from_slice(&text)?)
-    }
-}
+/// Clip name and the AvatarEditorRecomp file it is read from.
+pub const RECOMP_CLIPS: [(&str, &str); 3] = [
+    ("Cheer", "Cheer.AvatarAnimation"),
+    ("Idle", "Look.AvatarAnimation"),
+    ("Salute", "Salute.AvatarAnimation"),
+];
 
 /// Thumbnail file name for a clip, `clip_<safe name>.png`.
 pub fn clip_thumb(name: &str) -> String {
@@ -51,13 +28,13 @@ pub fn expression_thumb(id: &str) -> String {
 }
 
 /// Where a clip comes from: a pack animation by name or an `.AvatarAnimation` file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ClipSource {
     Pack,
     File(PathBuf),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ClipEntry {
     pub name: String,
     pub fps: f64,
@@ -66,64 +43,63 @@ pub struct ClipEntry {
     pub source: ClipSource,
 }
 
-/// Catalog clips, then every `.AvatarAnimation` in `anim_dir` not already listed; bundled clips map to their files.
-pub fn clip_list(catalog: &Catalog, anim_dir: &Path) -> Vec<ClipEntry> {
-    let bundled = paths::asset(&["clips"]);
-    let mut clips: Vec<ClipEntry> = catalog
-        .clips
+impl ClipEntry {
+    fn new(name: String, fps: f64, frames: u32, source: ClipSource) -> Self {
+        ClipEntry {
+            thumb: clip_thumb(&name),
+            name,
+            fps,
+            frames,
+            source,
+        }
+    }
+}
+
+/// The recomp clip files present in `recomp_assets`, in table order.
+pub fn recomp_clip_files(recomp_assets: &Path) -> Vec<(String, PathBuf)> {
+    if recomp_assets.as_os_str().is_empty() {
+        return Vec::new();
+    }
+    RECOMP_CLIPS
         .iter()
-        .map(|c| {
-            let source = if c.name.starts_with("Animation ") {
-                ClipSource::Pack
-            } else {
-                ClipSource::File(bundled.join(format!("{}.AvatarAnimation", c.name)))
-            };
-            ClipEntry {
-                name: c.name.clone(),
-                fps: c.fps,
-                frames: c.frames,
-                thumb: c.thumb.clone(),
-                source,
-            }
+        .map(|(name, file)| (name.to_string(), recomp_assets.join(file)))
+        .filter(|(_, path)| path.is_file())
+        .collect()
+}
+
+fn header(bytes: &[u8]) -> Option<(f64, u32)> {
+    let anim = Animation::load(bytes, load_option::NONE).ok().flatten()?;
+    Some((f64::from(anim.frames_per_second), anim.frame_count))
+}
+
+/// Reads the pack once to list its animations after the recomp clips.
+pub fn clip_list(recomp_assets: &Path, pack: &Path) -> anyhow::Result<Vec<ClipEntry>> {
+    let mut clips: Vec<ClipEntry> = recomp_clip_files(recomp_assets)
+        .into_iter()
+        .map(|(name, path)| {
+            let (fps, frames) = std::fs::read(&path)
+                .ok()
+                .and_then(|b| header(&b))
+                .unwrap_or((30.0, 0));
+            ClipEntry::new(name, fps, frames, ClipSource::File(path))
         })
         .collect();
-    for path in anim_files(anim_dir) {
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+    let data = std::fs::read(pack).with_context(|| format!("reading {}", pack.display()))?;
+    let pack = avatar_formats::AssetPack::load(data).with_context(|| format!("parsing {}", pack.display()))?;
+    for (i, info) in pack.asset_infos().iter().enumerate() {
+        if info.categories & category::ANIMATION == 0 {
+            continue;
+        }
+        let name = pack.asset_name_by_index(i);
         if name.is_empty() || clips.iter().any(|c| c.name == name) {
             continue;
         }
-        clips.push(ClipEntry {
-            thumb: clip_thumb(&name),
-            name,
-            fps: 30.0,
-            frames: 0,
-            source: ClipSource::File(path),
-        });
+        let Some((fps, frames)) = pack.asset_data_by_index(i).and_then(header) else {
+            continue;
+        };
+        clips.push(ClipEntry::new(name, fps, frames, ClipSource::Pack));
     }
-    clips
-}
-
-/// Sorted `*.AvatarAnimation` files of a folder; empty when the folder is unset or missing.
-pub fn anim_files(dir: &Path) -> Vec<PathBuf> {
-    if dir.as_os_str().is_empty() {
-        return Vec::new();
-    }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("AvatarAnimation"))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    files.sort();
-    files
+    Ok(clips)
 }
 
 #[cfg(test)]
@@ -131,11 +107,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_catalog_parses() {
-        let bytes = paths::bundled_bytes("catalog.json").unwrap();
-        let c: Catalog = serde_json::from_slice(bytes).unwrap();
-        assert_eq!(c.clips.len(), 44);
-        assert!(c.expressions.iter().any(|e| e.id == "brows:2"));
+    fn lists_the_default_pack() {
+        let packs = paths::default_packs();
+        let pack = paths::expand(&packs).join(paths::PACK_TOC);
+        if !pack.is_file() {
+            return;
+        }
+        let recomp = paths::expand(&paths::default_recomp_assets(&packs));
+        let clips = clip_list(&recomp, &pack).unwrap();
+        assert!(clips.iter().any(|c| c.name == "Animation Generic Stand 1" && c.frames > 0));
         assert_eq!(expression_thumb("brows:2"), "brows2.png");
     }
 }

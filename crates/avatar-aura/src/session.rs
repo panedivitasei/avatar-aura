@@ -20,14 +20,14 @@ use avatar_export::scene::{Animation, Scene};
 use image::RgbaImage;
 
 use crate::bake::{self, ClipQuery, Inputs};
-use crate::catalog::{self, Catalog, ClipEntry, ClipSource};
+use crate::catalog::{self, ClipEntry, ClipSource};
 use crate::paths;
 
 /// The clip the preview poses on load, as the Python app does.
 pub const STAND_CLIP: &str = "Animation Generic Stand 1";
 
 /// Cache folder keyed by the manifest bytes and the size and mtime of every input, like preview_cache.directory.
-pub fn cache_directory(inputs: &Inputs, anim_dir: &Path) -> anyhow::Result<PathBuf> {
+pub fn cache_directory(inputs: &Inputs, recomp_assets: &Path) -> anyhow::Result<PathBuf> {
     let mut paths: Vec<PathBuf> = vec![
         inputs.manifest.clone(),
         inputs.pack.clone(),
@@ -41,8 +41,7 @@ pub fn cache_directory(inputs: &Inputs, anim_dir: &Path) -> anyhow::Result<PathB
             }));
         }
     }
-    paths.extend(catalog::anim_files(&paths::asset(&["clips"])));
-    paths.extend(catalog::anim_files(anim_dir));
+    paths.extend(catalog::recomp_clip_files(recomp_assets).into_iter().map(|(_, p)| p));
     paths.sort();
     paths.dedup();
     let stamps: Vec<serde_json::Value> = paths
@@ -143,16 +142,25 @@ fn refresh_clips(clips: &mut Vec<ClipEntry>, scene: &Scene) {
     }
 }
 
+/// The clip list of a cache folder, listed from the pack on the first load.
+fn clip_list(dir: &Path, inputs: &Inputs, recomp_assets: &Path) -> anyhow::Result<Vec<ClipEntry>> {
+    let index = dir.join("clip_list.json");
+    let cached = std::fs::read_to_string(&index)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<ClipEntry>>(&t).ok());
+    if let Some(clips) = cached {
+        return Ok(clips);
+    }
+    let clips = catalog::clip_list(recomp_assets, &inputs.pack)?;
+    write_json_atomic(&index, &serde_json::to_string(&clips)?)?;
+    Ok(clips)
+}
+
 /// Bakes the avatar (meshes, materials, face composites and the stand clip) into the cache unless it is there.
-pub fn load(
-    inputs: &Inputs,
-    anim_dir: &Path,
-    catalog: &Catalog,
-    log: &mut dyn FnMut(String),
-) -> anyhow::Result<Loaded> {
+pub fn load(inputs: &Inputs, recomp_assets: &Path, log: &mut dyn FnMut(String)) -> anyhow::Result<Loaded> {
     inputs.check()?;
     let started = std::time::Instant::now();
-    let dir = cache_directory(inputs, anim_dir)?;
+    let dir = cache_directory(inputs, recomp_assets)?;
     let json = dir.join("avatar.json");
     let cached = json.is_file();
     if cached {
@@ -168,7 +176,7 @@ pub fn load(
         })?;
     }
     let mut scene = bake::read_scene(&json)?;
-    let mut clips = catalog::clip_list(catalog, anim_dir);
+    let mut clips = clip_list(&dir, inputs, recomp_assets)?;
     for clip in &clips {
         let file = clip_cache_file(&dir, &clip.name);
         if scene.animations.iter().any(|a| a.name == clip.name) || !file.is_file() {
@@ -182,7 +190,6 @@ pub fn load(
         }
     }
     refresh_clips(&mut clips, &scene);
-    clips.retain(|c| c.frames > 0 || matches!(c.source, ClipSource::File(_)));
     if let Ok(manifest) = std::fs::read(&inputs.manifest) {
         for guid in crate::import::manifest::closet_guids(&manifest) {
             if !scene
@@ -235,14 +242,29 @@ pub(crate) fn query_for(clips: &[&ClipEntry]) -> ClipQuery {
     query
 }
 
+/// The bake names a file clip after its file stem; the list may call it something else.
+fn baked_name(clip: &ClipEntry) -> String {
+    match &clip.source {
+        ClipSource::File(path) => path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| clip.name.clone()),
+        ClipSource::Pack => clip.name.clone(),
+    }
+}
+
+/// Caches every wanted clip the bake produced under the list's name; clips the bake skipped are left out.
 fn keep_named(found: Vec<Animation>, wanted: &[&ClipEntry], dir: &Path) -> anyhow::Result<Vec<Animation>> {
     let mut out = Vec::new();
     for clip in wanted {
-        let Some(anim) = found.iter().find(|a| a.name == clip.name) else {
-            bail!("Animation is not available in this asset pack: {}", clip.name);
+        let baked = baked_name(clip);
+        let Some(anim) = found.iter().find(|a| a.name == baked) else {
+            continue;
         };
-        write_json_atomic(&clip_cache_file(dir, &clip.name), &serde_json::to_string(anim)?)?;
-        out.push(anim.clone());
+        let mut anim = anim.clone();
+        anim.name = clip.name.clone();
+        write_json_atomic(&clip_cache_file(dir, &clip.name), &serde_json::to_string(&anim)?)?;
+        out.push(anim);
     }
     Ok(out)
 }
@@ -254,7 +276,14 @@ pub fn load_clips(loaded: &Loaded, indices: &[usize]) -> anyhow::Result<Vec<Anim
         return Ok(Vec::new());
     }
     let found = bake::bake_clips(&loaded.inputs, &query_for(&wanted))?;
-    keep_named(found, &wanted, &loaded.dir)
+    let kept = keep_named(found, &wanted, &loaded.dir)?;
+    if kept.is_empty() {
+        bail!(
+            "Animation is not available in this asset pack: {}",
+            wanted.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")
+        );
+    }
+    Ok(kept)
 }
 
 /// What Load All finished with; `done` falls short of `total` when cancelled.
@@ -533,7 +562,7 @@ mod tests {
         s.fill_defaults();
         let inputs = Inputs {
             manifest: paths::expand(&s.manifest),
-            pack: paths::expand(&s.pack),
+            pack: s.pack_toc(),
             closet: paths::expand(&s.closet),
         };
         inputs.check().ok().map(|_| inputs)
@@ -544,8 +573,11 @@ mod tests {
         let Some(inputs) = default_inputs() else {
             return;
         };
-        let catalog = Catalog::load().unwrap();
-        let loaded = load(&inputs, Path::new(""), &catalog, &mut |_| {}).unwrap();
+        let recomp = paths::expand(&paths::default_recomp_assets(&paths::default_packs()));
+        if !recomp.join("Cheer.AvatarAnimation").is_file() {
+            return;
+        }
+        let loaded = load(&inputs, &recomp, &mut |_| {}).unwrap();
         let cheer = loaded.clips.iter().position(|c| c.name == "Cheer").unwrap();
         let wave = loaded
             .clips

@@ -24,9 +24,10 @@ use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu, wgpu};
 
+const ICON: &[u8] = include_bytes!("../assets/avatar-aura.ico");
+
 fn icon() -> Option<egui::IconData> {
-    let bytes = paths::bundled_bytes("avatar-aura.ico")?;
-    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Ico)
+    let img = image::load_from_memory_with_format(ICON, image::ImageFormat::Ico)
         .ok()?
         .to_rgba8();
     Some(egui::IconData {
@@ -90,7 +91,7 @@ fn main() -> ExitCode {
         Err(e) => {
             rfd::MessageDialog::new()
                 .set_title("avatar aura")
-                .set_description(&format!("avatar aura could not start: {e}"))
+                .set_description(format!("avatar aura could not start: {e}"))
                 .set_level(rfd::MessageLevel::Error)
                 .show();
             ExitCode::FAILURE

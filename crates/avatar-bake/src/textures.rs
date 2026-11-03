@@ -206,6 +206,8 @@ pub struct MaterialRecipe {
     pub brow: Sampler,
     /// colors[0..8].
     pub tint: [Float4; 9],
+    /// Translucent shaders scale diffuse alpha by 1 - c213.x (usage 26).
+    pub opacity: f32,
 }
 
 impl Default for MaterialRecipe {
@@ -225,6 +227,7 @@ impl Default for MaterialRecipe {
             facial_hair: Sampler::default(),
             brow: Sampler::default(),
             tint: [WHITE; 9],
+            opacity: 1.0,
         }
     }
 }
@@ -276,7 +279,7 @@ impl MaterialRecipe {
                 let d = self.decal.sample(uv[self.decal.uv_layer]);
                 rgb = mix3(rgb, d.truncate(), d.w);
             }
-            return clamp3(rgb, 0.0, 1.0).extend(c.w);
+            return clamp3(rgb, 0.0, 1.0).extend(c.w * self.opacity);
         }
         let skin = f4(&self.tint[0]);
         let mut rgb = skin;
@@ -1111,8 +1114,29 @@ pub struct BakedMaterial {
     pub image: Rc<Image>,
     pub shader_id: u32,
     pub has_alpha: bool,
+    /// Drawn in the alpha-blended section pass instead of the alpha-tested one.
+    pub blended: bool,
     pub uv_layer: usize,
     pub component_guid: String,
+}
+
+/// BODY_TRANSPARENT and BODY_SHINY_TRANSPARENT, the only shaders the translucent pass draws.
+pub fn is_translucent(shader_id: u32) -> bool {
+    matches!(shader_id, 1 | 3)
+}
+
+/// Opacity of a translucent batch from its usage 26 constant.
+pub fn translucent_opacity(shader_id: u32, usage26: Option<&Float4>) -> f32 {
+    match usage26 {
+        Some(c) if is_translucent(shader_id) => clampf(1.0 - c[0], 0.0, 1.0),
+        _ => 1.0,
+    }
+}
+
+/// Alpha-tested materials only care about texels under the 0x80 reference; blended ones about any below opaque.
+pub fn image_has_alpha(image: &Image, blended: bool) -> bool {
+    let limit = if blended { 255 } else { 128 };
+    image.rgba.iter().skip(3).step_by(4).any(|&a| a < limit)
 }
 
 pub fn shader_name(id: u32) -> &'static str {

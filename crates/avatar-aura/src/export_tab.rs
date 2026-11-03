@@ -12,7 +12,7 @@ use eframe::egui::{self, Align, Layout, Rect, RichText};
 use glam::{Mat4, Vec3};
 
 use crate::bake::Inputs;
-use crate::catalog::{self, Catalog};
+use crate::catalog;
 use crate::jobs::{rgba_to_color, Jobs, LaneOutput, LaneTask, LoadAllResultParts, Msg, Rebuilt, TileOutcome};
 use crate::paths;
 use crate::session::{self, ExpressionTextures, Loaded, PreparedFace, TextureCache};
@@ -87,7 +87,7 @@ pub struct ExportTab {
 fn inputs(settings: &Settings) -> Inputs {
     Inputs {
         manifest: paths::expand(&settings.manifest),
-        pack: paths::expand(&settings.pack),
+        pack: settings.pack_toc(),
         closet: paths::expand(&settings.closet),
     }
 }
@@ -155,7 +155,7 @@ impl ExportTab {
 
     // ---- loading ----
 
-    pub fn load(&mut self, jobs: &Jobs, settings: &Settings, catalog: &Catalog) {
+    pub fn load(&mut self, jobs: &Jobs, settings: &Settings) {
         if self.loading || self.exporting {
             return;
         }
@@ -165,12 +165,11 @@ impl ExportTab {
         self.note("=== load avatar ===");
         let generation = self.load_generation;
         let inputs = inputs(settings);
-        let anim_dir = paths::expand(&settings.anim_dir);
-        let catalog = catalog.clone();
+        let recomp_assets = paths::expand(&settings.recomp_assets);
         let gpu = self.viewport.gpu();
         jobs.spawn("load avatar", move |reply| {
             let result = (|| -> anyhow::Result<Rebuilt> {
-                let loaded = session::load(&inputs, &anim_dir, &catalog, &mut |line| {
+                let loaded = session::load(&inputs, &recomp_assets, &mut |line| {
                     reply.send(Msg::ExportLog(line));
                 })?;
                 let viewer = gpu.build_viewer(&loaded.scene, &loaded.dir)?;
@@ -979,24 +978,25 @@ impl ExportTab {
     pub fn windows(&mut self, ctx: &egui::Context, settings: &mut Settings) {
         self.log_dialog.show(ctx, "Activity log", &self.log);
         if self.source_open {
-            self.source_open = widgets::dialog(ctx, "source-dialog", "Avatar source", |ui| {
+            self.source_open = widgets::dialog(ctx, "source-dialog", "Assets", |ui| {
                 let col = (ui.available_width() - 18.0) / 2.0;
-                let fields: [(&str, &mut String, Pick, &str); 4] = [
-                    ("Saved avatar", &mut settings.manifest, Pick::File, ""),
-                    ("Asset pack", &mut settings.pack, Pick::File, ""),
-                    ("Closet", &mut settings.closet, Pick::Folder, ""),
+                const PACK_FILES: &[&str] = &[paths::PACK_TOC, paths::LEGACY_TOC];
+                let fields: [(&str, &mut String, Pick, &[&str]); 4] = [
+                    ("Saved avatar", &mut settings.manifest, Pick::File, &[]),
+                    ("Avatar Asset Packs", &mut settings.packs, Pick::Folder, PACK_FILES),
+                    ("Closet folder", &mut settings.closet, Pick::Folder, &[]),
                     (
-                        "Extra animations folder (optional)",
-                        &mut settings.anim_dir,
+                        "AvatarEditorRecomp assets folder",
+                        &mut settings.recomp_assets,
                         Pick::Folder,
-                        "*.AvatarAnimation files",
+                        &[],
                     ),
                 ];
                 let mut fields = fields.into_iter();
                 while let Some(first) = fields.next() {
                     let second = fields.next();
                     ui.horizontal_top(|ui| {
-                        for (i, (label, value, pick, hint)) in
+                        for (i, (label, value, pick, files)) in
                             std::iter::once(first).chain(second).enumerate()
                         {
                             if i > 0 {
@@ -1005,7 +1005,11 @@ impl ExportTab {
                             ui.vertical(|ui| {
                                 ui.set_width(col);
                                 ui.add_space(12.0);
-                                widgets::path_row(ui, label, value, pick, hint);
+                                widgets::path_row(ui, label, value, pick, "");
+                                if !files.is_empty() {
+                                    ui.add_space(6.0);
+                                    file_dots(ui, value, files);
+                                }
                                 ui.add_space(12.0);
                             });
                         }
@@ -1020,20 +1024,17 @@ impl ExportTab {
         ui: &mut egui::Ui,
         jobs: &Jobs,
         settings: &mut Settings,
-        catalog: &Catalog,
         thumbs: &HashMap<String, egui::TextureHandle>,
     ) {
         let rect = ui.max_rect();
         let right_w = ((rect.width() - 18.0) / 2.6).max(320.0);
         let stage = Rect::from_min_max(rect.min, egui::pos2(rect.max.x - right_w - 18.0, rect.max.y));
         let side = Rect::from_min_max(egui::pos2(rect.max.x - right_w, rect.min.y), rect.max);
-        widgets::in_rect(ui, stage, |ui| self.stage(ui, stage, jobs, settings, catalog));
-        widgets::in_rect(ui, side, |ui| {
-            self.side(ui, side, jobs, settings, catalog, thumbs)
-        });
+        widgets::in_rect(ui, stage, |ui| self.stage(ui, stage, jobs, settings));
+        widgets::in_rect(ui, side, |ui| self.side(ui, side, jobs, settings, thumbs));
     }
 
-    fn stage(&mut self, ui: &mut egui::Ui, rect: Rect, jobs: &Jobs, settings: &Settings, catalog: &Catalog) {
+    fn stage(&mut self, ui: &mut egui::Ui, rect: Rect, jobs: &Jobs, settings: &Settings) {
         self.viewport.show(ui, rect);
         let painter = ui.painter().clone();
         if self.viewport.viewer.is_none() {
@@ -1056,17 +1057,12 @@ impl ExportTab {
             let button =
                 Rect::from_min_size(egui::pos2(rect.center().x - w / 2.0, y), egui::vec2(w, button_h));
             if widgets::button_in(ui, button, "Load avatar", Kind::Primary, !self.loading).clicked() {
-                self.load(jobs, settings, catalog);
+                self.load(jobs, settings);
             }
         }
     }
 
-    fn expression_tiles(
-        &self,
-        channel: &str,
-        catalog: &Catalog,
-        thumbs: &HashMap<String, egui::TextureHandle>,
-    ) -> Vec<Tile> {
+    fn expression_tiles(&self, channel: &str, thumbs: &HashMap<String, egui::TextureHandle>) -> Vec<Tile> {
         let thumb = |id: &str| thumbs.get(&catalog::expression_thumb(id)).map(|t| t.id());
         let mut tiles = vec![Tile {
             key: format!("{channel}:none"),
@@ -1074,18 +1070,12 @@ impl ExportTab {
             thumb: thumb("neutral"),
             badge: None,
         }];
-        let entries: Vec<(String, String)> = match &self.loaded {
-            Some(l) => l
-                .expressions
-                .iter()
-                .map(|e| (e.id.clone(), e.name.clone()))
-                .collect(),
-            None => catalog
-                .expressions
-                .iter()
-                .map(|e| (e.id.clone(), e.name.clone()))
-                .collect(),
-        };
+        let entries: Vec<(String, String)> = self
+            .loaded
+            .iter()
+            .flat_map(|l| l.expressions.iter())
+            .map(|e| (e.id.clone(), e.name.clone()))
+            .collect();
         for (id, name) in entries {
             if !id.starts_with(&format!("{channel}:")) || id == format!("{channel}:0") {
                 continue;
@@ -1101,30 +1091,19 @@ impl ExportTab {
         tiles
     }
 
-    fn clip_tiles(
-        &self,
-        none: &str,
-        catalog: &Catalog,
-        thumbs: &HashMap<String, egui::TextureHandle>,
-    ) -> Vec<Tile> {
+    fn clip_tiles(&self, none: &str, thumbs: &HashMap<String, egui::TextureHandle>) -> Vec<Tile> {
         let mut tiles = vec![Tile {
             key: "none".into(),
             label: none.into(),
             thumb: None,
             badge: None,
         }];
-        let clips: Vec<(String, String)> = match &self.loaded {
-            Some(l) => l
-                .clips
-                .iter()
-                .map(|c| (c.name.clone(), c.thumb.clone()))
-                .collect(),
-            None => catalog
-                .clips
-                .iter()
-                .map(|c| (c.name.clone(), c.thumb.clone()))
-                .collect(),
-        };
+        let clips: Vec<(String, String)> = self
+            .loaded
+            .iter()
+            .flat_map(|l| l.clips.iter())
+            .map(|c| (c.name.clone(), c.thumb.clone()))
+            .collect();
         for (i, (name, thumb)) in clips.into_iter().enumerate() {
             tiles.push(Tile {
                 key: i.to_string(),
@@ -1142,7 +1121,6 @@ impl ExportTab {
         rect: Rect,
         jobs: &Jobs,
         settings: &mut Settings,
-        catalog: &Catalog,
         thumbs: &HashMap<String, egui::TextureHandle>,
     ) {
         self.split = settings.split_animations;
@@ -1153,7 +1131,7 @@ impl ExportTab {
             for (c, channel) in CHANNELS.iter().enumerate() {
                 ui.add_space(16.0);
                 widgets::h3(ui, catalog_title(channel));
-                let tiles = self.expression_tiles(channel, catalog, thumbs);
+                let tiles = self.expression_tiles(channel, thumbs);
                 let selected = match self.expression[c] {
                     Some(n) => format!("{channel}:{n}"),
                     None => format!("{channel}:none"),
@@ -1168,7 +1146,7 @@ impl ExportTab {
             if self.loaded.is_none() {
                 widgets::muted(ui, "Load an avatar to choose a clip.");
             } else {
-                let tiles = self.clip_tiles("No animation", catalog, thumbs);
+                let tiles = self.clip_tiles("No animation", thumbs);
                 let selected = if self.no_animation {
                     "none".to_string()
                 } else {
@@ -1210,7 +1188,7 @@ impl ExportTab {
                 ui.add_space(16.0);
                 widgets::h3(ui, "Face animation");
                 if self.loaded.is_some() {
-                    let tiles = self.clip_tiles("No face animation", catalog, thumbs);
+                    let tiles = self.clip_tiles("No face animation", thumbs);
                     let selected = self
                         .face_selected
                         .map(|c| c.to_string())
@@ -1504,7 +1482,7 @@ impl ExportTab {
         ui.add_space(8.0);
     }
 
-    pub fn footer(&mut self, ui: &mut egui::Ui, jobs: &Jobs, settings: &Settings, catalog: &Catalog) {
+    pub fn footer(&mut self, ui: &mut egui::Ui, jobs: &Jobs, settings: &Settings) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let can_export =
                 self.loaded.is_some() && !self.exporting && !self.loading && self.lane_busy.is_none();
@@ -1513,14 +1491,14 @@ impl ExportTab {
             }
             ui.add_space(10.0);
             if widgets::button(ui, "Reload avatar", Kind::Short, !self.loading && !self.exporting).clicked() {
-                self.load(jobs, settings, catalog);
+                self.load(jobs, settings);
             }
             ui.add_space(10.0);
             if widgets::button(ui, "Activity log", Kind::Short, true).clicked() {
                 self.log_dialog.open();
             }
             ui.add_space(10.0);
-            if widgets::button(ui, "Avatar source", Kind::Short, true).clicked() {
+            if widgets::button(ui, "Assets", Kind::Short, true).clicked() {
                 self.source_open = true;
             }
             ui.add_space(12.0);
@@ -1538,6 +1516,24 @@ impl ExportTab {
             });
         });
     }
+}
+
+/// One dot per expected file in `folder`: green when present, red when missing.
+fn file_dots(ui: &mut egui::Ui, folder: &str, files: &[&str]) {
+    let dir = paths::expand(folder);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (i, file) in files.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(10.0);
+            }
+            let found = dir.join(file).is_file();
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            let color = if found { c::GREEN } else { c::ERROR };
+            ui.painter().circle_filled(rect.center(), 4.0, color);
+            ui.label(RichText::new(*file).font(widgets::font(12.0, W::Regular)).color(c::MUTED));
+        }
+    });
 }
 
 fn catalog_title(channel: &str) -> &'static str {

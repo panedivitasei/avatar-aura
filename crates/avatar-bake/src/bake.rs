@@ -28,8 +28,9 @@ use crate::skin::{
     JointXform,
 };
 use crate::textures::{
-    bake_batch, decode_texture_layer, kind_name, shader_name, write_face_frames, write_png, BakedMaterial,
-    FrameFile, HeadBatchInfo, Image, MaterialRecipe, Sampler, ShaderKind,
+    bake_batch, decode_texture_layer, image_has_alpha, is_translucent, kind_name, shader_name,
+    translucent_opacity, write_face_frames, write_png, BakedMaterial, FrameFile, HeadBatchInfo, Image,
+    MaterialRecipe, Sampler, ShaderKind,
 };
 use crate::util::{category_names, sanitize_name};
 
@@ -227,6 +228,7 @@ impl Baker<'_> {
                 for k in 0..3u32 {
                     recipe.custom[k as usize] = usage_const.get(&(22 + k)).copied().unwrap_or(WHITE);
                 }
+                recipe.opacity = translucent_opacity(b.shader_id, usage_const.get(&26));
                 recipe.out_uv_layer = if recipe.color.img.is_some() {
                     recipe.color.uv_layer
                 } else {
@@ -349,7 +351,8 @@ impl Baker<'_> {
                             format!("{base_name}_{n}")
                         };
                         let file = format!("{name}_Diffuse.png");
-                        let has_alpha = baked.rgba.iter().skip(3).step_by(4).any(|&a| a < 128);
+                        let blended = is_translucent(b.shader_id);
+                        let has_alpha = image_has_alpha(&baked, blended);
                         if !write_png(&self.args.out_dir.join(&file), &baked) {
                             println!("  WARN: failed to write {file}");
                         }
@@ -397,6 +400,7 @@ impl Baker<'_> {
                             image: Rc::new(baked),
                             shader_id: b.shader_id,
                             has_alpha,
+                            blended,
                             uv_layer: recipe.out_uv_layer,
                             component_guid: guid.clone(),
                         });
@@ -568,7 +572,7 @@ fn build_scene(p: &SceneParts<'_>) -> scene::Scene {
             shader: m.shader_id,
             shader_name: shader_name(m.shader_id).into(),
             has_alpha: m.has_alpha,
-            alpha_mask: m.has_alpha,
+            alpha_mask: m.has_alpha && !m.blended,
             double_sided: false,
             uv_layer: m.uv_layer as u32,
             component_guid: m.component_guid.clone(),

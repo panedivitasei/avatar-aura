@@ -175,22 +175,11 @@ pub fn bake_mannequin_preview(item: &ItemResult, pack: &Path, dir: &Path) -> any
     std::fs::create_dir_all(&closet_dir)?;
     closet::write_item_files(item, &closet_dir)?;
     closet::update_index(std::slice::from_ref(item), &closet_dir)?;
-    let mannequin = if item.bodies == 2 {
-        "mannequin_female.amd"
-    } else {
-        "mannequin_male.amd"
-    };
-    let base_path = crate::paths::asset(&["mannequins", mannequin]);
-    let base = match std::fs::read(&base_path) {
-        Ok(b) => b,
-        Err(_) => crate::paths::bundled_bytes(&format!("mannequins/{mannequin}"))
-            .map(<[u8]>::to_vec)
-            .ok_or_else(|| anyhow::anyhow!("{} is missing", base_path.display()))?,
-    };
+    let base = manifest::mannequin(item.bodies == 2);
     let manifest = dir.join("mannequin.amd");
     std::fs::write(
         &manifest,
-        manifest::wear_on_manifest(&base, &item.guid, item.categories)?,
+        manifest::wear_on_manifest(base, &item.guid, item.categories)?,
     )?;
     let mut request = crate::bake::Request {
         inputs: crate::bake::Inputs {
@@ -218,7 +207,7 @@ mod tests {
     fn previews_a_closet_item_on_the_mannequin() {
         let item = Path::new(r"C:\Users\edward\Documents\ReXGlue\ae-sub\assets\closet")
             .join("00000008-0004-c172-caeb-f9c44d5308c9.bin");
-        let pack = crate::paths::expand(&crate::paths::default_pack());
+        let pack = crate::paths::expand(&crate::paths::default_packs()).join(crate::paths::PACK_TOC);
         if !item.is_file() || !pack.is_file() {
             return;
         }

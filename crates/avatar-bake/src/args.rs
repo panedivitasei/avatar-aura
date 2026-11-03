@@ -81,8 +81,8 @@ impl Default for Args {
 }
 
 pub const USAGE: &str = "avatarextract --avatar <avatar_manifest.bin> <out_dir> [options]
-  --toc <AvatarAssetPack.toc>          (default: beside the manifest's folder:
-                                        ..\\Asset Pack\\AvatarAssetPack.toc)
+  --toc <AvatarAssetPack.toc>          (default: the installed AE's
+                                        assets\\avatarpack\\AvatarAssetPack.toc)
   --legacy-toc <AvatarAssetPackLegacyV1.toc>
   --closet <dir>                       (default: ..\\Closet beside the manifest's
                                         folder, else <pack_dir>\\closet)

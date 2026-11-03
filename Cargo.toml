@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/avatar-formats", "crates/avatar-export", "crates/avatarextract", "crates/avatar-aura", "crates/stfs", "crates/bcdec", "crates/avatar-bake", "crates/avatar-view", "crates/build-assets"]
+members = ["crates/avatar-formats", "crates/avatar-export", "crates/avatarextract", "crates/avatar-aura", "crates/stfs", "crates/bcdec", "crates/avatar-bake", "crates/avatar-view"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,7 +21,6 @@ eframe = { version = "0.36", default-features = false, features = ["default_font
 rfd = "0.17"
 directories = "6"
 toml = "1.1"
-include_dir = "0.7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 sha1 = "0.11"
 crc32fast = "1.5"

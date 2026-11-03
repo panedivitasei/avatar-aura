@@ -216,8 +216,16 @@ pub fn render_preview_image(
             }
         }
     }
-    // Triangles.
-    for (mi, m) in meshes.iter().enumerate() {
+    // Triangles, blended materials last over the opaque depth.
+    let blended_of = |m: &BakedMesh| {
+        usize::try_from(m.material).ok().and_then(|i| materials.get(i)).is_some_and(|mat| mat.blended)
+    };
+    let order: Vec<usize> = (0..meshes.len())
+        .filter(|&i| !blended_of(&meshes[i]))
+        .chain((0..meshes.len()).filter(|&i| blended_of(&meshes[i])))
+        .collect();
+    for mi in order {
+        let m = &meshes[mi];
         let (Some(mat), Some(pm)) = (
             usize::try_from(m.material).ok().and_then(|i| materials.get(i)),
             posed.get(mi),
@@ -233,7 +241,7 @@ pub fn render_preview_image(
             flags: 3,
             ..Default::default()
         };
-        let mask = mat.has_alpha;
+        let mask = mat.has_alpha && !mat.blended;
         let p = &pm.pos;
         let shade: Vec<f32> = pm.nrm.iter().map(|&n| preview_shade(n)).collect();
         let uv_layer = mat.uv_layer.min(5);
@@ -294,14 +302,17 @@ pub fn render_preview_image(
                             continue;
                         }
                     }
-                    zbuf[pi] = z;
+                    let a = if mat.blended { texel.w } else { 1.0 };
+                    if !mat.blended {
+                        zbuf[pi] = z;
+                    }
                     cover[pi] = 1;
                     let sh = w0 * shade[ia] + w1 * shade[ib] + w2 * shade[ic];
                     let col = vc[0] * w0 + vc[1] * w1 + vc[2] * w2;
                     let o = &mut rgb[pi * 3..pi * 3 + 3];
-                    o[0] = fmin(255.0, texel.x * col.x * sh * 255.0);
-                    o[1] = fmin(255.0, texel.y * col.y * sh * 255.0);
-                    o[2] = fmin(255.0, texel.z * col.z * sh * 255.0);
+                    o[0] = o[0] * (1.0 - a) + fmin(255.0, texel.x * col.x * sh * 255.0) * a;
+                    o[1] = o[1] * (1.0 - a) + fmin(255.0, texel.y * col.y * sh * 255.0) * a;
+                    o[2] = o[2] * (1.0 - a) + fmin(255.0, texel.z * col.z * sh * 255.0) * a;
                 }
             }
         }

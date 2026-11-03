@@ -3,6 +3,17 @@
 use anyhow::bail;
 
 pub const SIZE: usize = 1000;
+const MALE: &[u8] = include_bytes!("../../assets/mannequins/mannequin_male.amd");
+const FEMALE: &[u8] = include_bytes!("../../assets/mannequins/mannequin_female.amd");
+
+/// The stock mannequin of the given body, baked into the executable.
+pub fn mannequin(female: bool) -> &'static [u8] {
+    if female {
+        FEMALE
+    } else {
+        MALE
+    }
+}
 const STOCK_TAIL: [u8; 8] = [0xC1, 0xC8, 0xF1, 0x09, 0xA1, 0x9C, 0xB2, 0xE0];
 const BODY: usize = 0x120;
 const HEAD: usize = 0x140;
@@ -82,7 +93,7 @@ mod tests {
 
     #[test]
     fn wears_item_on_bundled_mannequin() {
-        let base = crate::paths::bundled_bytes("mannequins/mannequin_male.amd").unwrap();
+        let base = mannequin(false);
         let worn = wear_on_manifest(base, "00000008-0004-c172-caeb-f9c44d5308c9", 8).unwrap();
         assert_eq!(worn.len(), SIZE);
         assert_eq!(&worn[COMPONENTS..COMPONENTS + 4], &[0, 0, 0, 8]);

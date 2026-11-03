@@ -1,4 +1,4 @@
-// Strip tiles rendered from the loaded avatar after Load All, keyed like the bundled `assets/thumbs` files.
+// Strip tiles rendered from the loaded avatar after Load All, keyed by expression id and clip name.
 // Both sets render on the GPU viewer: expressions with build_assets.py's head framing, clips full body on the
 // bake preview's green backdrop.
 
@@ -292,7 +292,6 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::catalog::Catalog;
     use crate::settings::Settings;
     use crate::{bake, paths};
 
@@ -303,7 +302,7 @@ mod tests {
         s.fill_defaults();
         let inputs = bake::Inputs {
             manifest: paths::expand(&s.manifest),
-            pack: paths::expand(&s.pack),
+            pack: s.pack_toc(),
             closet: paths::expand(&s.closet),
         };
         if inputs.check().is_err() {
@@ -312,8 +311,7 @@ mod tests {
         let Ok((gpu, _)) = crate::gpu::headless() else {
             return;
         };
-        let catalog = Catalog::load().unwrap();
-        let loaded = session::load(&inputs, std::path::Path::new(""), &catalog, &mut |_| {}).unwrap();
+        let loaded = session::load(&inputs, std::path::Path::new(""), &mut |_| {}).unwrap();
         let cancel = AtomicBool::new(false);
         let cache = TextureCache::default();
         let loaded = session::load_all(&loaded, &cancel, &cache, &mut |_, _, _| {})

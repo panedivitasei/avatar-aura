@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, Color32, Rect, RichText, Sense, Stroke};
 
-use crate::catalog::Catalog;
 use crate::export_tab::ExportTab;
 use crate::import_tab::ImportTab;
 use crate::jobs::{Jobs, Msg};
@@ -26,7 +25,6 @@ pub struct AuraApp {
     last_save: Instant,
     tab: Tab,
     jobs: Jobs,
-    catalog: Catalog,
     thumbs: Thumbs,
     import: ImportTab,
     export: ExportTab,
@@ -199,10 +197,6 @@ impl AuraApp {
         if let Some(e) = caption.and_then(|h| crate::caption::darken(h).err()) {
             errors.push(format!("caption: {e}"));
         }
-        let catalog = Catalog::load().unwrap_or_else(|e| {
-            errors.push(format!("bundled catalog: {e}"));
-            Catalog::default()
-        });
         let settings = Settings::load();
         let settings_tab_is_export = settings.tab == "export";
         let info = state.adapter.get_info();
@@ -223,7 +217,6 @@ impl AuraApp {
                 Tab::Import
             },
             jobs,
-            catalog,
             thumbs: Thumbs::default(),
             import,
             export,
@@ -384,7 +377,7 @@ impl eframe::App for AuraApp {
         }
         if std::mem::take(&mut self.load_avatar) {
             self.tab = Tab::Export;
-            self.export.load(&self.jobs, &self.settings, &self.catalog);
+            self.export.load(&self.jobs, &self.settings);
         }
         self.dropped_files(&ctx);
         let dt = f64::from(ctx.input(|i| i.unstable_dt)).min(0.1);
@@ -439,13 +432,12 @@ impl eframe::App for AuraApp {
                 ui,
                 &self.jobs,
                 &mut self.settings,
-                &self.catalog,
                 &self.thumbs.shown,
             ),
         });
         widgets::in_rect(ui, footer, |ui| match self.tab {
             Tab::Import => self.import.footer(ui, &self.jobs, &self.settings),
-            Tab::Export => self.export.footer(ui, &self.jobs, &self.settings, &self.catalog),
+            Tab::Export => self.export.footer(ui, &self.jobs, &self.settings),
         });
         self.import.windows(&ctx, &self.jobs, &mut self.settings);
         self.export.windows(&ctx, &mut self.settings);
