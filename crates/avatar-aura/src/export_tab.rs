@@ -229,16 +229,17 @@ impl ExportTab {
         if !rebuilt.loaded.problems.is_empty() {
             self.assets_alert = Some(Instant::now());
         }
-        let stand = rebuilt
-            .loaded
-            .clips
+        // A worn prop opens on its own clip, else the stand.
+        let listed = &rebuilt.loaded.clips;
+        let opening = listed
             .iter()
-            .position(|c| c.name == session::STAND_CLIP);
+            .position(|c| c.name.starts_with("Carryable_"))
+            .or_else(|| listed.iter().position(|c| c.name == session::STAND_CLIP));
         self.loaded = Some(rebuilt.loaded);
         self.clip = None;
         self.requested_clip = None;
         self.no_animation = false;
-        match stand {
+        match opening {
             Some(i) => self.activate_clip(i, None),
             None => self.rest(),
         }
