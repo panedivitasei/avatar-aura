@@ -403,7 +403,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "avatar-aura"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "avatar-bake",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "avatar-bake"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "avatar-export",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "avatar-export"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "avatar-formats"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "glam",
  "image",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "avatar-view"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "avatar-export",
  "bytemuck",
@@ -480,7 +480,7 @@ dependencies = [
 
 [[package]]
 name = "avatarextract"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "avatar-bake",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "bcdec"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror 2.0.21",
 ]
@@ -2909,7 +2909,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stfs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "thiserror 2.0.21",
 ]

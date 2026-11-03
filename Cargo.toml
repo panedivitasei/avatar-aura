@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/avatar-formats", "crates/avatar-export", "crates/avatarextract", "crates/avatar-aura", "crates/stfs", "crates/bcdec", "crates/avatar-bake", "crates/avatar-view"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 publish = false
 

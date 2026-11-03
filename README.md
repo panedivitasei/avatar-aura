@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo.png" alt="avatar aura" width="640"></p>
 
-Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://github.com/panedivitasei/AvatarEditorRecomp)
+Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://github.com/panedivitasei/AvatarEditorRecomp) and [CrashCourse2Recomp](https://github.com/panedivitasei/CrashCourse2Recomp)
 
 **Export**
 - Load your saved avatar and preview it with materials and animations.
@@ -11,7 +11,7 @@ Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://gith
 
 **Import**
 - Reads STFS containers and raw `.bin` avatar items with a live preview. 
-- Adds the items and the Avatar Award relevant game icon to your Avatar Editor closet.
+- Adds the items and the Avatar Award relevant game icon to your closet.
 
 ## Requirements
 
@@ -20,7 +20,7 @@ Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://gith
 
 ## Building
 
-1. `cargo run -p build-assets -- <path to AErecomp/assets>`
+1. Install Rust.
 2. `cargo build --release`
 
 ## Credits
