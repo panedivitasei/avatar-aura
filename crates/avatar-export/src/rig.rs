@@ -207,6 +207,89 @@ pub fn clip_frame_locals(avatar: &Avatar, rig: &Rig, clip: &Clip, frame: usize) 
     Ok(rig_locals_from_worlds(rig, &rig_worlds))
 }
 
+/// A joint's local translation, rotation (x, y, z, w) and scale.
+pub type Trs = (V3, [f64; 4], V3);
+
+/// The carryable's own skeleton in the avatar's frame and metres; its mesh joint indices address it.
+pub fn build_prop_rig(avatar: &Avatar) -> Result<Option<Rig>> {
+    avatar
+        .prop_skeleton
+        .as_deref()
+        .map(|joints| build_rig_from_joints(joints, FRAME_XBOX, 1.0))
+        .transpose()
+}
+
+fn rest_trs(bone: &Bone) -> Trs {
+    (
+        mat_trans(&bone.local),
+        r3_to_quat(&r3_normalize_columns(&mat_rot3(&bone.local))),
+        [1.0; 3],
+    )
+}
+
+/// The prop's joints at one frame of the clip's carryable tracks, posed as the bake poses the carryable: rest
+/// offset plus the track translation. `None` when the clip doesn't carry the prop.
+pub fn prop_frame_trs(avatar: &Avatar, prop: &Rig, clip: &Clip, frame: usize) -> Option<Vec<Trs>> {
+    let joints = avatar.prop_skeleton.as_deref()?;
+    if clip.carryable_tracks.is_empty() {
+        return None;
+    }
+    let unit = |q: [f64; 4]| {
+        let n = psum(q.iter().map(|v| v * v)).sqrt();
+        if n > 0.0 {
+            q.map(|v| v / n)
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        }
+    };
+    Some(
+        prop.bones
+            .iter()
+            .zip(joints)
+            .enumerate()
+            .map(|(j, (bone, joint))| {
+                let track = clip
+                    .carryable_tracks
+                    .get(j)
+                    .filter(|tr| frame < tr.t.len() && frame < tr.r.len() && frame < tr.s.len());
+                match track {
+                    Some(tr) => (vadd(&joint.rest_local, &tr.t[frame]), unit(tr.r[frame]), tr.s[frame]),
+                    None => rest_trs(bone),
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The prop at rest and zero scale: outside its own clip the carryable is hidden, as on the console.
+pub fn prop_hidden_trs(prop: &Rig) -> Vec<Trs> {
+    prop.bones
+        .iter()
+        .map(|b| {
+            let (t, r, _) = rest_trs(b);
+            (t, r, [0.0; 3])
+        })
+        .collect()
+}
+
+pub fn trs_matrix((t, r, s): &Trs) -> M4 {
+    let r = quat_to_r3(r);
+    mat_from_rt(&[0, 1, 2].map(|i| [0, 1, 2].map(|k| r[i][k] * s[k])), t)
+}
+
+/// World matrices of a rig's bones from their locals, parents first.
+pub fn rig_worlds(rig: &Rig, locals: &[M4]) -> Vec<M4> {
+    let mut worlds: Vec<M4> = Vec::with_capacity(locals.len());
+    for (i, local) in locals.iter().enumerate() {
+        let world = match rig.parent_index(i) {
+            Some(p) if p < i => mat_mul(&worlds[p], local),
+            _ => *local,
+        };
+        worlds.push(world);
+    }
+    worlds
+}
+
 /// Every parent index precedes its child and lies inside the rig.
 pub fn check_parents(rig: &Rig) -> Result<()> {
     for (i, _) in rig.bones.iter().enumerate() {

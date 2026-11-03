@@ -70,6 +70,7 @@ fn fixture(dir: &Path) -> Avatar {
                 track([[0.0; 3], [2.0, 0.0, 0.0]], [[0.0, 0.0, 0.0, 1.0]; 2]),
                 track([[1.0, 0.0, 0.0]; 2], [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, h, h]]),
             ],
+            carryable_tracks: vec![],
             face: None,
         }],
         prop_skeleton: None,
@@ -298,6 +299,7 @@ fn texture_tracks_keep_timing_and_independent_eyes() {
         fps: 20.0,
         frame_count: 4,
         tracks: vec![],
+        carryable_tracks: vec![],
         face: Some(FaceTrack {
             mouth: vec![0, 1, 1, 0],
             eye_left: vec![0, 1, 1, 99],

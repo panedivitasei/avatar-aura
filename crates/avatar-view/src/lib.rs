@@ -147,7 +147,12 @@ impl Viewer {
         }
         let mut meshes = Vec::with_capacity(scene.meshes.len());
         for (mesh, source) in state.avatar.meshes.iter().zip(&scene.meshes) {
-            if let Some(gpu) = GpuMesh::new(&self.device, &state.rig, mesh, &source.colors)? {
+            // Carryable meshes skin to the prop skeleton, whose joints follow the avatar's in the palette.
+            let (rig, joint_offset) = match &state.prop_rig {
+                Some(prop) if mesh.is_prop => (prop, state.rig.bones.len()),
+                _ => (&state.rig, 0),
+            };
+            if let Some(gpu) = GpuMesh::new(&self.device, rig, mesh, &source.colors, joint_offset)? {
                 meshes.push(gpu);
             }
         }
@@ -213,7 +218,11 @@ impl Viewer {
             .get(clip_index)
             .ok_or(ViewError::ClipIndex(clip_index))?;
         let locals = clip_locals_at(&state.avatar, &state.rig, clip, frame)?;
+        let prop = state.prop_locals(clip, frame);
         state.set_locals(locals);
+        if let Some(prop) = prop {
+            state.set_prop_locals(&prop);
+        }
         self.upload_pose();
         self.rebase_gizmo();
         Ok(())

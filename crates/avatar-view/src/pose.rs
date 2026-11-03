@@ -5,7 +5,10 @@ use avatar_export::avatar::{Avatar, Clip};
 use avatar_export::math::{
     mat_from_rt, mat_inverse, mat_mul, mat_rot3, mat_trans, quat_to_r3, r3_to_quat, M4,
 };
-use avatar_export::rig::{build_source_rig, clip_frame_locals, Rig, FRAME_XBOX};
+use avatar_export::rig::{
+    build_prop_rig, build_source_rig, clip_frame_locals, prop_frame_trs, prop_hidden_trs, trs_matrix, Rig,
+    FRAME_XBOX,
+};
 use glam::{DQuat, DVec3, Mat4};
 
 use crate::Result;
@@ -68,13 +71,17 @@ fn compose(p: &Trs) -> M4 {
     mat_from_rt(&rs, &p.t.to_array())
 }
 
-/// Rig-local matrices at a fractional frame: linear translation and scale, slerped rotation, as the GLB sampler plays.
-pub fn clip_locals_at(avatar: &Avatar, rig: &Rig, clip: &Clip, frame: f32) -> Result<Vec<M4>> {
+/// The frames either side of a fractional frame, clamped to the clip, and the blend between them.
+fn frame_span(clip: &Clip, frame: f32) -> (usize, usize, f64) {
     let last = clip.frame_count.saturating_sub(1) as usize;
     let f = f64::from(frame).clamp(0.0, last as f64);
     let f0 = f.floor() as usize;
-    let f1 = (f0 + 1).min(last);
-    let a = f - f0 as f64;
+    (f0, (f0 + 1).min(last), f - f0 as f64)
+}
+
+/// Rig-local matrices at a fractional frame: linear translation and scale, slerped rotation, as the GLB sampler plays.
+pub fn clip_locals_at(avatar: &Avatar, rig: &Rig, clip: &Clip, frame: f32) -> Result<Vec<M4>> {
+    let (f0, f1, a) = frame_span(clip, frame);
     let l0 = clip_frame_locals(avatar, rig, clip, f0)?;
     if f1 == f0 || a <= 0.0 {
         return Ok(l0);
@@ -94,12 +101,42 @@ pub fn clip_locals_at(avatar: &Avatar, rig: &Rig, clip: &Clip, frame: f32) -> Re
         .collect())
 }
 
+/// The prop hidden at rest, as outside its own clip.
+fn hidden_prop_locals(prop: &Rig) -> Vec<M4> {
+    prop_hidden_trs(prop).iter().map(trs_matrix).collect()
+}
+
+/// Prop rig-local matrices at a fractional frame, blended between the carryable poses either side; hidden for
+/// clips that don't carry the prop.
+pub fn prop_locals_at(avatar: &Avatar, prop: &Rig, clip: &Clip, frame: f32) -> Vec<M4> {
+    let (f0, f1, a) = frame_span(clip, frame);
+    let (Some(p0), Some(p1)) = (
+        prop_frame_trs(avatar, prop, clip, f0),
+        prop_frame_trs(avatar, prop, clip, f1),
+    ) else {
+        return hidden_prop_locals(prop);
+    };
+    p0.iter()
+        .zip(&p1)
+        .map(|((t0, r0, s0), (t1, r1, s1))| {
+            trs_matrix(&(
+                DVec3::from(*t0).lerp(DVec3::from(*t1), a).to_array(),
+                DQuat::from_array(*r0).slerp(DQuat::from_array(*r1), a).to_array(),
+                DVec3::from(*s0).lerp(DVec3::from(*s1), a).to_array(),
+            ))
+        })
+        .collect()
+}
+
 /// The loaded skeleton and its current pose.
 pub struct PoseState {
     pub avatar: Avatar,
     pub rig: Rig,
     pub locals: Vec<M4>,
     pub worlds: Vec<M4>,
+    /// The carryable's own skeleton; its joints follow the avatar's in the palette.
+    pub prop_rig: Option<Rig>,
+    pub prop_worlds: Vec<M4>,
 }
 
 impl PoseState {
@@ -107,11 +144,17 @@ impl PoseState {
         let rig = build_source_rig(&avatar, FRAME_XBOX, 1.0)?;
         let locals: Vec<M4> = rig.bones.iter().map(|b| b.local).collect();
         let worlds = forward_kinematics(&rig, &locals);
+        let prop_rig = build_prop_rig(&avatar)?;
+        let prop_worlds = prop_rig
+            .as_ref()
+            .map_or_else(Vec::new, |r| forward_kinematics(r, &hidden_prop_locals(r)));
         Ok(Self {
             avatar,
             rig,
             locals,
             worlds,
+            prop_rig,
+            prop_worlds,
         })
     }
 
@@ -120,13 +163,32 @@ impl PoseState {
         self.locals = locals;
     }
 
+    pub fn set_prop_locals(&mut self, locals: &[M4]) {
+        if let Some(rig) = &self.prop_rig {
+            self.prop_worlds = forward_kinematics(rig, locals);
+        }
+    }
+
+    /// The carryable's locals at a clip frame; hidden for clips without carryable tracks.
+    pub fn prop_locals(&self, clip: &Clip, frame: f32) -> Option<Vec<M4>> {
+        Some(prop_locals_at(&self.avatar, self.prop_rig.as_ref()?, clip, frame))
+    }
+
     pub fn rest(&mut self) {
         let locals = self.rig.bones.iter().map(|b| b.local).collect();
         self.set_locals(locals);
+        if let Some(rig) = &self.prop_rig {
+            self.prop_worlds = forward_kinematics(rig, &hidden_prop_locals(rig));
+        }
     }
 
+    /// The avatar's joints, then the carryable's.
     pub fn palette(&self) -> Vec<Mat4> {
-        skin_palette(&self.rig, &self.worlds)
+        let mut palette = skin_palette(&self.rig, &self.worlds);
+        if let Some(rig) = &self.prop_rig {
+            palette.extend(skin_palette(rig, &self.prop_worlds));
+        }
+        palette
     }
 }
 

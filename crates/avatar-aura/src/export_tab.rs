@@ -936,6 +936,9 @@ impl ExportTab {
                 }
             }
         };
+        // The carryable shows at the selected clip's frame, as in the viewer.
+        let clip = if self.no_animation { None } else { self.scene_clip() };
+        let prop = clip.map(|c| (c, i64::from(frame)));
         self.exporting = true;
         self.status = match &pose {
             Some(_) => format!("Exporting frame {frame}..."),
@@ -949,6 +952,7 @@ impl ExportTab {
                     expression,
                     formats,
                     frame.to_string(),
+                    prop,
                     &destination,
                 )
                 .map(|out| {

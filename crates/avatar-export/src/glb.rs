@@ -9,8 +9,10 @@ use serde_json::{json, Map, Value};
 use crate::avatar::Avatar;
 use crate::dae::{copy_file, create_dir, parent_dir};
 use crate::error::{bad_scene, io_err, Result};
-use crate::math::{mat_inverse, mat_rot3, mat_trans, psum, r3_normalize_columns, r3_to_quat, safe_id, vlen};
-use crate::rig::{check_parents, clip_frame_locals, Rig};
+use crate::math::{
+    mat_inverse, mat_rot3, mat_trans, psum, r3_normalize_columns, r3_to_quat, safe_id, vlen, V3,
+};
+use crate::rig::{build_prop_rig, check_parents, clip_frame_locals, prop_frame_trs, prop_hidden_trs, Rig};
 
 const FLOAT: u32 = 5126;
 const USHORT: u32 = 5123;
@@ -93,6 +95,84 @@ fn f32s(values: impl IntoIterator<Item = f64>) -> Vec<u8> {
         .collect()
 }
 
+/// Joint nodes parented as in the rig under a named holder node, and their skin; returns the skin and joint nodes.
+fn skin_nodes(
+    rig: &Rig,
+    name: &str,
+    bb: &mut BinBuilder,
+    nodes: &mut Vec<Map<String, Value>>,
+    scene_nodes: &mut Vec<usize>,
+) -> Result<(Value, Vec<usize>)> {
+    let mut joint_nodes: Vec<usize> = Vec::with_capacity(rig.bones.len());
+    for b in &rig.bones {
+        let t = mat_trans(&b.local);
+        let q = r3_to_quat(&r3_normalize_columns(&mat_rot3(&b.local)));
+        let mut node = Map::new();
+        node.insert("name".into(), json!(b.name));
+        node.insert("translation".into(), json!(t));
+        node.insert("rotation".into(), json!(q));
+        nodes.push(node);
+        joint_nodes.push(nodes.len() - 1);
+    }
+    for (i, b) in rig.bones.iter().enumerate() {
+        if let Ok(p) = usize::try_from(b.parent) {
+            let children = nodes[joint_nodes[p]]
+                .entry("children")
+                .or_insert_with(|| json!([]));
+            if let Value::Array(a) = children {
+                a.push(json!(joint_nodes[i]));
+            }
+        }
+    }
+    let roots: Vec<usize> = rig
+        .bones
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.parent < 0)
+        .map(|(i, _)| joint_nodes[i])
+        .collect();
+    let root = *roots
+        .first()
+        .ok_or_else(|| bad_scene("the rig has no root bone"))?;
+    let ibm = f32s(rig.bones.iter().flat_map(|b| {
+        let inv = mat_inverse(&b.world);
+        (0..16).map(move |k| inv[k % 4][k / 4])
+    }));
+    let ibm_acc = bb.accessor(&ibm, FLOAT, rig.bones.len(), "MAT4", None, None);
+    let skin = json!({"name": name, "joints": joint_nodes, "inverseBindMatrices": ibm_acc,
+                      "skeleton": root});
+    let mut holder = Map::new();
+    holder.insert("name".into(), json!(name));
+    holder.insert("children".into(), json!(roots));
+    nodes.push(holder);
+    scene_nodes.push(nodes.len() - 1);
+    Ok((skin, joint_nodes))
+}
+
+/// Translation, rotation and scale samplers and channels for one joint node; rotations are kept in one hemisphere.
+fn joint_channels(
+    bb: &mut BinBuilder,
+    times: usize,
+    node: usize,
+    (t, r, s): (&[V3], &mut [[f64; 4]], &[V3]),
+    samplers: &mut Vec<Value>,
+    channels: &mut Vec<Value>,
+) {
+    for k in 1..r.len() {
+        let dot = psum(r[k].iter().zip(&r[k - 1]).map(|(a, b)| a * b));
+        if dot < 0.0 {
+            r[k] = r[k].map(|x| -x);
+        }
+    }
+    let tacc = bb.accessor(&f32s(t.iter().flatten().copied()), FLOAT, t.len(), "VEC3", None, None);
+    let racc = bb.accessor(&f32s(r.iter().flatten().copied()), FLOAT, r.len(), "VEC4", None, None);
+    let sacc = bb.accessor(&f32s(s.iter().flatten().copied()), FLOAT, s.len(), "VEC3", None, None);
+    for (path, acc) in [("translation", tacc), ("rotation", racc), ("scale", sacc)] {
+        samplers.push(json!({"input": times, "output": acc, "interpolation": "LINEAR"}));
+        channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": path}}));
+    }
+}
+
 /// Writes `out_path` and returns it.
 pub fn write_glb(avatar: &Avatar, rig: &Rig, out_path: &Path, opts: &GlbOptions) -> Result<PathBuf> {
     check_parents(rig)?;
@@ -147,49 +227,20 @@ pub fn write_glb(avatar: &Avatar, rig: &Rig, out_path: &Path, opts: &GlbOptions)
     }
 
     // skeleton nodes
-    let mut joint_nodes: Vec<usize> = Vec::with_capacity(rig.bones.len());
-    for b in &rig.bones {
-        let t = mat_trans(&b.local);
-        let q = r3_to_quat(&r3_normalize_columns(&mat_rot3(&b.local)));
-        let mut node = Map::new();
-        node.insert("name".into(), json!(b.name));
-        node.insert("translation".into(), json!(t));
-        node.insert("rotation".into(), json!(q));
-        nodes.push(node);
-        joint_nodes.push(nodes.len() - 1);
+    let (skin, joint_nodes) = skin_nodes(rig, "Armature", &mut bb, &mut nodes, &mut scene_nodes)?;
+    let mut skins = vec![skin];
+    // The carryable skins to its own skeleton under a second armature, hidden in clips that don't carry it.
+    let prop = if avatar.meshes.iter().any(|m| m.is_prop) {
+        build_prop_rig(avatar)?
+    } else {
+        None
+    };
+    let mut prop_nodes: Vec<usize> = Vec::new();
+    if let Some(prop) = &prop {
+        let (skin, joints) = skin_nodes(prop, "Prop", &mut bb, &mut nodes, &mut scene_nodes)?;
+        skins.push(skin);
+        prop_nodes = joints;
     }
-    for (i, b) in rig.bones.iter().enumerate() {
-        if let Ok(p) = usize::try_from(b.parent) {
-            let children = nodes[joint_nodes[p]]
-                .entry("children")
-                .or_insert_with(|| json!([]));
-            if let Value::Array(a) = children {
-                a.push(json!(joint_nodes[i]));
-            }
-        }
-    }
-    let roots: Vec<usize> = rig
-        .bones
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| b.parent < 0)
-        .map(|(i, _)| joint_nodes[i])
-        .collect();
-    let root = *roots
-        .first()
-        .ok_or_else(|| bad_scene("the rig has no root bone"))?;
-    let ibm = f32s(rig.bones.iter().flat_map(|b| {
-        let inv = mat_inverse(&b.world);
-        (0..16).map(move |k| inv[k % 4][k / 4])
-    }));
-    let ibm_acc = bb.accessor(&ibm, FLOAT, rig.bones.len(), "MAT4", None, None);
-    let skin = json!({"name": "Armature", "joints": joint_nodes, "inverseBindMatrices": ibm_acc,
-                      "skeleton": root});
-    let mut armature = Map::new();
-    armature.insert("name".into(), json!("Armature"));
-    armature.insert("children".into(), json!(roots));
-    nodes.push(armature);
-    scene_nodes.push(nodes.len() - 1);
 
     // meshes
     for mesh in &avatar.meshes {
@@ -245,10 +296,14 @@ pub fn write_glb(avatar: &Avatar, rig: &Rig, out_path: &Path, opts: &GlbOptions)
             Some(ARRAY_BUFFER),
             None,
         );
+        let (skin_rig, skin_index) = match &prop {
+            Some(prop) if mesh.is_prop => (prop, 1),
+            _ => (rig, 0),
+        };
         let mut jb = Vec::with_capacity(n * 8);
         let mut wb = Vec::with_capacity(n * 16);
         for (ji, wi) in mesh.joints.iter().zip(&mesh.weights) {
-            let mut infl = rig.vertex_influences(ji, wi);
+            let mut infl = skin_rig.vertex_influences(ji, wi);
             infl.truncate(4);
             infl.resize(4, (0, 0.0));
             for (b, w) in infl {
@@ -289,7 +344,7 @@ pub fn write_glb(avatar: &Avatar, rig: &Rig, out_path: &Path, opts: &GlbOptions)
         let mut node = Map::new();
         node.insert("name".into(), json!(name));
         node.insert("mesh".into(), json!(meshes.len() - 1));
-        node.insert("skin".into(), json!(0));
+        node.insert("skin".into(), json!(skin_index));
         nodes.push(node);
         scene_nodes.push(nodes.len() - 1);
     }
@@ -329,41 +384,21 @@ pub fn write_glb(avatar: &Avatar, rig: &Rig, out_path: &Path, opts: &GlbOptions)
             let mut channels = Vec::new();
             let mut samplers = Vec::new();
             for bi in 0..nb {
-                let qs = &mut per_r[bi];
-                for k in 1..qs.len() {
-                    let dot = psum(qs[k].iter().zip(&qs[k - 1]).map(|(a, b)| a * b));
-                    if dot < 0.0 {
-                        qs[k] = qs[k].map(|x| -x);
+                let track = (&per_t[bi][..], &mut per_r[bi][..], &per_s[bi][..]);
+                joint_channels(&mut bb, t_acc, joint_nodes[bi], track, &mut samplers, &mut channels);
+            }
+            if let Some(prop) = &prop {
+                let mut per_joint = vec![(Vec::new(), Vec::new(), Vec::new()); prop.bones.len()];
+                for f in 0..frames {
+                    let pose = prop_frame_trs(avatar, prop, anim, f).unwrap_or_else(|| prop_hidden_trs(prop));
+                    for ((t, r, s), (pt, pr, ps)) in pose.into_iter().zip(per_joint.iter_mut()) {
+                        pt.push(t);
+                        pr.push(r);
+                        ps.push(s);
                     }
                 }
-                let tacc = bb.accessor(
-                    &f32s(per_t[bi].iter().flatten().copied()),
-                    FLOAT,
-                    frames,
-                    "VEC3",
-                    None,
-                    None,
-                );
-                let racc = bb.accessor(
-                    &f32s(per_r[bi].iter().flatten().copied()),
-                    FLOAT,
-                    frames,
-                    "VEC4",
-                    None,
-                    None,
-                );
-                let sacc = bb.accessor(
-                    &f32s(per_s[bi].iter().flatten().copied()),
-                    FLOAT,
-                    frames,
-                    "VEC3",
-                    None,
-                    None,
-                );
-                for (path, acc) in [("translation", tacc), ("rotation", racc), ("scale", sacc)] {
-                    samplers.push(json!({"input": t_acc, "output": acc, "interpolation": "LINEAR"}));
-                    channels.push(json!({"sampler": samplers.len() - 1,
-                                         "target": {"node": joint_nodes[bi], "path": path}}));
+                for ((t, r, s), &node) in per_joint.iter_mut().zip(&prop_nodes) {
+                    joint_channels(&mut bb, t_acc, node, (t, r, s), &mut samplers, &mut channels);
                 }
             }
             let face = match &anim.face {
@@ -398,7 +433,7 @@ pub fn write_glb(avatar: &Avatar, rig: &Rig, out_path: &Path, opts: &GlbOptions)
         "samplers".into(),
         json!([{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]),
     );
-    gltf.insert("skins".into(), json!([skin]));
+    gltf.insert("skins".into(), json!(skins));
     gltf.insert("accessors".into(), json!(bb.accessors));
     gltf.insert("bufferViews".into(), json!(bb.views));
     gltf.insert("buffers".into(), json!([{"byteLength": blob.len()}]));

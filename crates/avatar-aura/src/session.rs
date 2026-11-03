@@ -493,13 +493,15 @@ pub fn today() -> String {
     chrono::Local::now().format("%m-%d-%Y").to_string()
 }
 
-/// The posed export of posed_export.py: a free pose or one clip frame with the chosen expression.
+/// The posed export of posed_export.py: a free pose or one clip frame with the chosen expression and the
+/// carryable at `prop`.
 pub fn export_posed(
     loaded: &Loaded,
     pose: PoseSource,
     expression: Expression,
     formats: Formats,
     frame_label: String,
+    prop: Option<(usize, i64)>,
     destination: &Path,
 ) -> anyhow::Result<PosedOutcome> {
     let selection = PoseSelection {
@@ -507,6 +509,7 @@ pub fn export_posed(
         expression,
         formats,
         frame_label,
+        prop,
     };
     Ok(export_pose(&loaded.avatar, &selection, destination, &today())?)
 }
@@ -609,6 +612,7 @@ mod tests {
             selection(Some(3), None, None),
             formats.clone(),
             "10".into(),
+            Some((clip, 10)),
             &out,
         )
         .unwrap();
@@ -628,6 +632,7 @@ mod tests {
             selection(None, None, None),
             formats.clone(),
             "0".into(),
+            None,
             &out,
         )
         .unwrap();

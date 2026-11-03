@@ -299,9 +299,11 @@ impl ImportTab {
             .iter()
             .map(|s| s.to_string())
             .collect::<Vec<_>>();
+        // A prop shows only in its own clip.
         let clip = clips
             .iter()
-            .position(|n| n.to_lowercase().contains("idle"))
+            .position(|n| n.starts_with("Carryable_"))
+            .or_else(|| clips.iter().position(|n| n.to_lowercase().contains("idle")))
             .or(if clips.is_empty() { None } else { Some(0) });
         if let Some(c) = clip {
             let frames = preview

@@ -12,7 +12,7 @@ use crate::faces::Expression;
 use crate::glb::{write_glb, GlbOptions};
 use crate::math::{safe_id, FRAME_SOURCE, FRAME_XBOX};
 use crate::obj::write_obj;
-use crate::posing::{bake_posed, from_local_pose, glb_pose_rig, rebind_posed, sample, PoseBone};
+use crate::posing::{bake_posed, from_local_pose, glb_pose_rig, pose_prop, rebind_posed, sample, PoseBone};
 use crate::rig::build_source_rig;
 use crate::scene::{FaceFile, FaceSlot};
 use crate::smd::{write_smd_animation, write_smd_reference};
@@ -325,6 +325,8 @@ pub struct PoseSelection {
     pub formats: Formats,
     /// Frame label for the log line of a free pose.
     pub frame_label: String,
+    /// The clip and frame the carryable shows at, as in the viewer; `None` leaves it out.
+    pub prop: Option<(usize, i64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -388,7 +390,11 @@ pub fn export_pose(
             (sample(avatar, c, *frame)?, format!("{}_{frame}", c.name))
         }
     };
-    let posed = bake_posed(avatar, &rig, &selection.expression)?;
+    let mut posed = bake_posed(avatar, &rig, &selection.expression)?;
+    let prop_at = selection
+        .prop
+        .and_then(|(clip, frame)| Some((avatar.animations.get(clip)?, usize::try_from(frame).ok()?)));
+    pose_prop(avatar, &mut posed, prop_at)?;
     let root = export_directory(destination, date)?;
     let stem = root
         .file_name()

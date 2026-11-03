@@ -549,8 +549,14 @@ pub struct GpuMesh {
 }
 
 impl GpuMesh {
-    /// `None` for meshes without triangles.
-    pub fn new(device: &wgpu::Device, rig: &Rig, mesh: &Mesh, colors: &[u8]) -> Result<Option<Self>> {
+    /// `None` for meshes without triangles. `joint_offset` is where the rig's joints start in the palette.
+    pub fn new(
+        device: &wgpu::Device,
+        rig: &Rig,
+        mesh: &Mesh,
+        colors: &[u8],
+        joint_offset: usize,
+    ) -> Result<Option<Self>> {
         let n = mesh.positions.len();
         if n == 0 || mesh.indices.is_empty() {
             return Ok(None);
@@ -567,7 +573,7 @@ impl GpuMesh {
             let mut weights = [0f32; 4];
             let influences = rig.vertex_influences(&mesh.joints[i], &mesh.weights[i]);
             for (k, (bone, weight)) in influences.into_iter().take(4).enumerate() {
-                joints[k] = u16::try_from(bone).unwrap_or(0);
+                joints[k] = u16::try_from(bone + joint_offset).unwrap_or(0);
                 weights[k] = weight as f32;
             }
             let color = colors

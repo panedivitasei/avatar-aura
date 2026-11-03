@@ -62,6 +62,8 @@ pub struct Clip {
     pub frame_count: u32,
     /// Indexed by position, matching the skeleton order.
     pub tracks: Vec<Track>,
+    /// The carryable's joints, matching the prop skeleton order; empty for clips without a prop.
+    pub carryable_tracks: Vec<Track>,
     pub face: Option<FaceTrack>,
 }
 
@@ -161,6 +163,11 @@ impl Avatar {
                 indices: m.indices.clone(),
             });
         }
+        let track = |t: &crate::scene::Track| Track {
+            t: t.t.iter().copied().map(widen3).collect(),
+            r: t.r.iter().copied().map(widen4).collect(),
+            s: t.s.iter().copied().map(widen3).collect(),
+        };
         let animations = scene
             .animations
             .iter()
@@ -168,15 +175,8 @@ impl Avatar {
                 name: a.name.clone(),
                 fps: widen(a.fps),
                 frame_count: a.frame_count,
-                tracks: a
-                    .tracks
-                    .iter()
-                    .map(|t| Track {
-                        t: t.t.iter().copied().map(widen3).collect(),
-                        r: t.r.iter().copied().map(widen4).collect(),
-                        s: t.s.iter().copied().map(widen3).collect(),
-                    })
-                    .collect(),
+                tracks: a.tracks.iter().map(track).collect(),
+                carryable_tracks: a.carryable_tracks.iter().map(track).collect(),
                 face: a.face.clone(),
             })
             .collect();

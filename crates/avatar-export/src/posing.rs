@@ -2,13 +2,13 @@
 
 use std::collections::HashMap;
 
-use crate::avatar::{Avatar, Clip};
+use crate::avatar::{Avatar, Clip, Mesh};
 use crate::error::{invalid, Error, Result};
 use crate::faces::{texture_files, Expression};
 use crate::math::*;
 use crate::rig::{
-    anim_local_matrices, build_source_rig, check_parents, fk_world, retarget_frame_to_rig,
-    rig_locals_from_worlds, Rig,
+    anim_local_matrices, build_prop_rig, build_source_rig, check_parents, fk_world, prop_frame_trs,
+    retarget_frame_to_rig, rig_locals_from_worlds, rig_worlds, trs_matrix, Rig,
 };
 
 /// One bone of a free pose, addressed by its safe id.
@@ -116,7 +116,9 @@ pub fn rebind_posed(avatar: &Avatar, pose: &Rig, bind: &Rig) -> Result<Avatar> {
         .map(|(p, b)| mat_mul(&p.world, &mat_inverse(&b.world)))
         .collect();
     let mut inverses: HashMap<Vec<(usize, u64)>, M4> = HashMap::new();
-    for mesh in &mut rebound.meshes {
+    // A carryable with its own skeleton keeps its posed surface on its own skin.
+    let own_skin = avatar.prop_skeleton.is_some();
+    for mesh in rebound.meshes.iter_mut().filter(|m| !(own_skin && m.is_prop)) {
         let count = mesh
             .positions
             .len()
@@ -179,31 +181,7 @@ pub fn bake_posed(avatar: &Avatar, rig: &Rig, expression: &Expression) -> Result
         .map(|(bone, rest)| mat_mul(&bone.world, &mat_inverse(&rest.world)))
         .collect();
     for (original, mesh) in avatar.meshes.iter().zip(posed.meshes.iter_mut()) {
-        mesh.positions.clear();
-        mesh.normals.clear();
-        for (((position, normal), joints), weights) in original
-            .positions
-            .iter()
-            .zip(&original.normals)
-            .zip(&original.joints)
-            .zip(&original.weights)
-        {
-            let mut point = [0.0; 3];
-            let mut direction = [0.0; 3];
-            for (joint, weight) in rig.vertex_influences(joints, weights) {
-                let m = matrices
-                    .get(joint)
-                    .ok_or_else(|| Error::Scene("joint outside the bind rig".into()))?;
-                let transformed = mat_vec(m, position, 1.0);
-                let rotated = mat_vec(m, normal, 0.0);
-                for axis in 0..3 {
-                    point[axis] += transformed[axis] * weight;
-                    direction[axis] += rotated[axis] * weight;
-                }
-            }
-            mesh.positions.push(point);
-            mesh.normals.push(vnorm(&direction));
-        }
+        skin_mesh(original, mesh, rig, &matrices)?;
     }
     for (joint, bone) in posed.skeleton.iter_mut().zip(&rig.bones) {
         joint.rest_world = mat_trans(&bone.world);
@@ -216,4 +194,58 @@ pub fn bake_posed(avatar: &Avatar, rig: &Rig, expression: &Expression) -> Result
     }
     posed.animations.clear();
     Ok(posed)
+}
+
+/// Linear blend skinning of `original` into `mesh` with per-bone `world * inverse(bind)` matrices.
+fn skin_mesh(original: &Mesh, mesh: &mut Mesh, rig: &Rig, matrices: &[M4]) -> Result<()> {
+    mesh.positions.clear();
+    mesh.normals.clear();
+    for (((position, normal), joints), weights) in original
+        .positions
+        .iter()
+        .zip(&original.normals)
+        .zip(&original.joints)
+        .zip(&original.weights)
+    {
+        let mut point = [0.0; 3];
+        let mut direction = [0.0; 3];
+        for (joint, weight) in rig.vertex_influences(joints, weights) {
+            let m = matrices
+                .get(joint)
+                .ok_or_else(|| Error::Scene("joint outside the bind rig".into()))?;
+            let transformed = mat_vec(m, position, 1.0);
+            let rotated = mat_vec(m, normal, 0.0);
+            for axis in 0..3 {
+                point[axis] += transformed[axis] * weight;
+                direction[axis] += rotated[axis] * weight;
+            }
+        }
+        mesh.positions.push(point);
+        mesh.normals.push(vnorm(&direction));
+    }
+    Ok(())
+}
+
+/// Poses the carryable's meshes in `posed` on its own skeleton at a clip frame, as the viewer shows it; without
+/// that clip's carryable tracks the prop is hidden and its meshes are dropped.
+pub fn pose_prop(avatar: &Avatar, posed: &mut Avatar, at: Option<(&Clip, usize)>) -> Result<()> {
+    let Some(prop) = build_prop_rig(avatar)? else {
+        return Ok(());
+    };
+    let Some(trs) = at.and_then(|(clip, frame)| prop_frame_trs(avatar, &prop, clip, frame)) else {
+        posed.meshes.retain(|m| !m.is_prop);
+        return Ok(());
+    };
+    let locals: Vec<M4> = trs.iter().map(trs_matrix).collect();
+    let matrices: Vec<M4> = rig_worlds(&prop, &locals)
+        .iter()
+        .zip(&prop.bones)
+        .map(|(world, bone)| mat_mul(world, &mat_inverse(&bone.world)))
+        .collect();
+    for (original, mesh) in avatar.meshes.iter().zip(posed.meshes.iter_mut()) {
+        if original.is_prop {
+            skin_mesh(original, mesh, &prop, &matrices)?;
+        }
+    }
+    Ok(())
 }
