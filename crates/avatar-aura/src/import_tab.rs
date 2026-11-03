@@ -403,20 +403,11 @@ impl ImportTab {
         self.viewport.show(ui, view);
         let painter = ui.painter().clone();
         if self.viewport.viewer.is_none() {
-            let total = widgets::line(15.0) + 10.0 + 12.0 + widgets::line(12.0);
-            let y = view.center().y - total / 2.0;
             painter.text(
-                egui::pos2(view.center().x, y),
-                egui::Align2::CENTER_TOP,
+                view.center(),
+                egui::Align2::CENTER_CENTER,
                 "Preview items",
                 widgets::font(15.0, W::Semibold),
-                c::STAGE_TEXT,
-            );
-            painter.text(
-                egui::pos2(view.center().x, y + widgets::line(15.0) + 22.0),
-                egui::Align2::CENTER_TOP,
-                "Choose files, then select an item below.",
-                widgets::font(12.0, W::Regular),
                 c::STAGE_TEXT,
             );
         }
@@ -454,7 +445,7 @@ impl ImportTab {
                 ui.add_space(10.0);
                 widgets::text(
                     ui,
-                    "STFS containers & raw .bin avatar items",
+                    "STFS containers & .bin files",
                     11.0,
                     W::Regular,
                     c::TEXT,
