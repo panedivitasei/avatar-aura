@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use avatar_export::export::{Formats, PoseSource};
 use avatar_export::faces::Expression;
@@ -50,6 +51,8 @@ pub struct ExportTab {
     log: Vec<String>,
     log_dialog: widgets::LogDialog,
     source_open: bool,
+    /// When the Assets button started flashing after a load that hit a problem.
+    assets_alert: Option<Instant>,
     pub status: String,
     loaded: Option<Loaded>,
     session: u64,
@@ -100,6 +103,7 @@ impl ExportTab {
             log: Vec::new(),
             log_dialog: widgets::LogDialog::default(),
             source_open: false,
+            assets_alert: None,
             status: String::new(),
             loaded: None,
             session: 0,
@@ -151,6 +155,20 @@ impl ExportTab {
         let message = message.into();
         self.note(message.clone());
         self.status = message;
+    }
+
+    /// Three red pulses over 1.5 s; true while the Assets button is lit.
+    fn assets_lit(&mut self, ctx: &egui::Context) -> bool {
+        let Some(start) = self.assets_alert else {
+            return false;
+        };
+        let t = start.elapsed().as_secs_f32();
+        if t >= 1.5 {
+            self.assets_alert = None;
+            return false;
+        }
+        ctx.request_repaint();
+        ((t / 0.25) as u32).is_multiple_of(2)
     }
 
     // ---- loading ----
@@ -208,6 +226,9 @@ impl ExportTab {
         self.viewport.replace(rebuilt.viewer, false);
         self.set_free_pose(false);
         let clips = rebuilt.loaded.clips.len();
+        if !rebuilt.loaded.problems.is_empty() {
+            self.assets_alert = Some(Instant::now());
+        }
         let stand = rebuilt
             .loaded
             .clips
@@ -423,7 +444,10 @@ impl ExportTab {
                 self.loading = false;
                 match result {
                     Ok(rebuilt) => self.on_loaded(rebuilt, jobs),
-                    Err(e) => self.fail(e),
+                    Err(e) => {
+                        self.fail(e);
+                        self.assets_alert = Some(Instant::now());
+                    }
                 }
             }
             Msg::Lane {
@@ -1508,7 +1532,8 @@ impl ExportTab {
                 self.log_dialog.open();
             }
             ui.add_space(10.0);
-            if widgets::button(ui, "Assets", Kind::Short, true).clicked() {
+            let kind = if self.assets_lit(ui.ctx()) { Kind::Alert } else { Kind::Short };
+            if widgets::button(ui, "Assets", kind, true).clicked() {
                 self.source_open = true;
             }
             ui.add_space(12.0);

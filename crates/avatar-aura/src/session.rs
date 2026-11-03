@@ -92,6 +92,8 @@ pub struct Loaded {
     pub clips: Vec<ClipEntry>,
     pub expressions: Vec<CatalogExpression>,
     pub materials: HashMap<String, usize>,
+    /// What the load could not find or read: bake warnings, worn items missing from the closet, the stock clips.
+    pub problems: Vec<String>,
 }
 
 impl Loaded {
@@ -190,6 +192,12 @@ pub fn load(inputs: &Inputs, recomp_assets: &Path, log: &mut dyn FnMut(String)) 
         }
     }
     refresh_clips(&mut clips, &scene);
+    let mut problems: Vec<String> = scene
+        .log
+        .iter()
+        .filter(|l| l.starts_with("WARN") || l.starts_with("ERROR"))
+        .cloned()
+        .collect();
     if let Ok(manifest) = std::fs::read(&inputs.manifest) {
         for guid in crate::import::manifest::closet_guids(&manifest) {
             if !scene
@@ -197,11 +205,17 @@ pub fn load(inputs: &Inputs, recomp_assets: &Path, log: &mut dyn FnMut(String)) 
                 .iter()
                 .any(|c| c.guid.eq_ignore_ascii_case(&guid))
             {
-                log(format!(
+                problems.push(format!(
                     "closet item {guid} is worn but was not found in the closet"
                 ));
             }
         }
+    }
+    if !recomp_assets.join(paths::RECOMP_MARKER).is_file() {
+        problems.push("AvatarEditorRecomp assets folder not found: Cheer, Idle and Salute are unavailable".into());
+    }
+    for line in &problems {
+        log(line.clone());
     }
     let avatar = Avatar::from_scene(&scene, dir.clone())?;
     let expressions = faces::catalog(&avatar)?;
@@ -228,6 +242,7 @@ pub fn load(inputs: &Inputs, recomp_assets: &Path, log: &mut dyn FnMut(String)) 
         clips,
         expressions,
         materials,
+        problems,
     })
 }
 

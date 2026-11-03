@@ -387,6 +387,8 @@ pub enum Kind {
     Primary,
     /// Dismiss buttons: red on hover.
     Close,
+    /// Lit red to draw the eye.
+    Alert,
 }
 
 /// `.btn-short` (or `.btn-short.primary`) at the default 8px 10px padding.
@@ -447,7 +449,7 @@ fn paint_button(
     let (stops, angle, color) = match (hot, kind) {
         (true, Kind::Short) => (GREEN_UP, 0.0, Color32::WHITE),
         (true, Kind::Primary) => (ORANGE_UP, 0.0, rgb(0x261706)),
-        (true, Kind::Close) => (RED_UP, 0.0, Color32::WHITE),
+        (true, Kind::Close) | (_, Kind::Alert) => (RED_UP, 0.0, Color32::WHITE),
         _ => (BTN, 180.0, c::BUTTON_TEXT),
     };
     fill(&painter, rect, 0.0, &Paint::Linear(angle, stops));
