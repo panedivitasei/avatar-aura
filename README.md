@@ -10,7 +10,7 @@ Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://gith
 - Export your avatar to a common format. 
 
 **Import**
-- Reads STFS containers and raw `.bin` avatar items with a live preview. 
+- Reads STFS containers and `.bin` files with a live preview. 
 - Adds the items and the Avatar Award relevant game icon to your closet.
 
 ## Requirements
