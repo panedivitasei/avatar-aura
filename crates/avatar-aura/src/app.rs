@@ -408,24 +408,18 @@ impl eframe::App for AuraApp {
             pos2(full.center().x - main_w / 2.0 + 30.0, nav.max.y + 14.0),
             pos2(full.center().x + main_w / 2.0 - 30.0, full.max.y - 18.0),
         );
-        let heading_h = widgets::line(24.0) + 4.0 + widgets::line(12.0);
+        let heading_h = widgets::line(24.0);
         let heading = Rect::from_min_size(main.min, egui::vec2(main.width(), heading_h));
         let footer = Rect::from_min_max(pos2(main.min.x, main.max.y - 42.0), main.max);
         let body = Rect::from_min_max(
             pos2(main.min.x, heading.max.y + 12.0),
             pos2(main.max.x, footer.min.y - 12.0),
         );
-        let (title, blurb) = match self.tab {
-            Tab::Import => (
-                "Import avatar items into your closet",
-                "Preview STFS containers or raw .bin files, then add their items and awards to your closet.",
-            ),
-            Tab::Export => (
-                "Export your avatar as a 3D model",
-                "Pose your avatar with your favorite animation and export to your format of choice.",
-            ),
+        let title = match self.tab {
+            Tab::Import => "Import avatar items into your closet",
+            Tab::Export => "Export your avatar as a 3D model",
         };
-        widgets::in_rect(ui, heading, |ui| widgets::section_heading(ui, title, blurb));
+        widgets::in_rect(ui, heading, |ui| widgets::section_heading(ui, title));
         widgets::in_rect(ui, body, |ui| match self.tab {
             Tab::Import => self.import.central(ui, &self.jobs, &mut self.settings),
             Tab::Export => self.export.central(

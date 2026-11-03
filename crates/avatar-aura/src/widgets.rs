@@ -365,7 +365,7 @@ pub fn field_label(ui: &mut Ui, s: &str) {
 }
 
 /// The `.section-heading` block: h2 and its blurb.
-pub fn section_heading(ui: &mut Ui, title: &str, blurb: &str) {
+pub fn section_heading(ui: &mut Ui, title: &str) {
     ui.add(
         egui::Label::new(
             RichText::new(title)
@@ -375,8 +375,6 @@ pub fn section_heading(ui: &mut Ui, title: &str, blurb: &str) {
         )
         .truncate(),
     );
-    ui.add_space(4.0);
-    ui.add(egui::Label::new(RichText::new(blurb).font(font(12.0, W::Regular)).color(c::MUTED)).truncate());
 }
 
 // ---- buttons ----
