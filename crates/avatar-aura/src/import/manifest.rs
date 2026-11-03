@@ -3,17 +3,6 @@
 use anyhow::bail;
 
 pub const SIZE: usize = 1000;
-const MALE: &[u8] = include_bytes!("../../assets/mannequins/mannequin_male.amd");
-const FEMALE: &[u8] = include_bytes!("../../assets/mannequins/mannequin_female.amd");
-
-/// The stock mannequin of the given body, baked into the executable.
-pub fn mannequin(female: bool) -> &'static [u8] {
-    if female {
-        FEMALE
-    } else {
-        MALE
-    }
-}
 const STOCK_TAIL: [u8; 8] = [0xC1, 0xC8, 0xF1, 0x09, 0xA1, 0x9C, 0xB2, 0xE0];
 const BODY: usize = 0x120;
 const HEAD: usize = 0x140;
@@ -29,6 +18,24 @@ const CLEARED: [(usize, usize); 6] = [
     (0x160, 32 * 13),
     (0x300, 32 * 4),
 ];
+
+/// A bare mannequin: the stock body of the given build and the stock head, nothing worn.
+pub fn mannequin(female: bool) -> Vec<u8> {
+    let mut data = vec![0u8; SIZE];
+    let body = if female { [1, 2] } else { [0, 1] };
+    put_stock(&mut data, BODY, 2, body, 2);
+    put_stock(&mut data, HEAD, 1, [2, 3], 1);
+    data
+}
+
+/// A stock pack id (`a-b-c` before the shared tail) and its category bits.
+fn put_stock(data: &mut [u8], offset: usize, a: u32, [b, c]: [u16; 2], categories: u16) {
+    data[offset..offset + 4].copy_from_slice(&a.to_be_bytes());
+    data[offset + 4..offset + 6].copy_from_slice(&b.to_be_bytes());
+    data[offset + 6..offset + 8].copy_from_slice(&c.to_be_bytes());
+    data[offset + 8..offset + 16].copy_from_slice(&STOCK_TAIL);
+    data[offset + CATEGORY_OFFSET..offset + CATEGORY_OFFSET + 2].copy_from_slice(&categories.to_be_bytes());
+}
 
 fn guid_bytes(guid: &str) -> anyhow::Result<[u8; 16]> {
     let hex = guid.replace('-', "");
@@ -92,9 +99,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wears_item_on_bundled_mannequin() {
+    fn wears_item_on_mannequin() {
         let base = mannequin(false);
-        let worn = wear_on_manifest(base, "00000008-0004-c172-caeb-f9c44d5308c9", 8).unwrap();
+        let worn = wear_on_manifest(&base, "00000008-0004-c172-caeb-f9c44d5308c9", 8).unwrap();
         assert_eq!(worn.len(), SIZE);
         assert_eq!(&worn[COMPONENTS..COMPONENTS + 4], &[0, 0, 0, 8]);
         assert_eq!(&worn[COMPONENTS + 16..COMPONENTS + 18], &[0, 8]);

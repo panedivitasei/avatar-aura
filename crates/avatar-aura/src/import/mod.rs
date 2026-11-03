@@ -169,7 +169,7 @@ pub fn title_icon(closet: &Path, title: &str, icon: &Path) -> Outcome {
     }
 }
 
-/// Bakes one validated item worn on the bundled mannequin into `dir` and returns its avatar.json.
+/// Bakes one validated item worn on the stock mannequin into `dir` and returns its avatar.json.
 pub fn bake_mannequin_preview(item: &ItemResult, pack: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     let closet_dir = dir.join("closet");
     std::fs::create_dir_all(&closet_dir)?;
@@ -179,7 +179,7 @@ pub fn bake_mannequin_preview(item: &ItemResult, pack: &Path, dir: &Path) -> any
     let manifest = dir.join("mannequin.amd");
     std::fs::write(
         &manifest,
-        manifest::wear_on_manifest(base, &item.guid, item.categories)?,
+        manifest::wear_on_manifest(&base, &item.guid, item.categories)?,
     )?;
     let mut request = crate::bake::Request {
         inputs: crate::bake::Inputs {
