@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::avatar::Avatar;
 use crate::dae::{copy_file, create_dir, write_dae, DaeOptions};
 use crate::error::{invalid, io_err, Error, Result};
-use crate::faces::Expression;
+use crate::faces::{texture_files, Expression};
 use crate::glb::{write_glb, GlbOptions};
 use crate::math::{safe_id, FRAME_SOURCE, FRAME_XBOX};
 use crate::obj::write_obj;
@@ -327,6 +327,8 @@ pub struct PoseSelection {
     pub frame_label: String,
     /// The clip and frame the carryable shows at, as in the viewer; `None` leaves it out.
     pub prop: Option<(usize, i64)>,
+    /// A clip also written as an animated GLB of the rigged avatar, under `animation/`.
+    pub animation: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -395,6 +397,15 @@ pub fn export_pose(
         .prop
         .and_then(|(clip, frame)| Some((avatar.animations.get(clip)?, usize::try_from(frame).ok()?)));
     pose_prop(avatar, &mut posed, prop_at)?;
+    let animated = selection
+        .animation
+        .map(|clip| {
+            avatar
+                .animations
+                .get(clip)
+                .ok_or_else(|| invalid("Choose an animation before exporting."))
+        })
+        .transpose()?;
     let root = export_directory(destination, date)?;
     let stem = root
         .file_name()
@@ -423,6 +434,20 @@ pub fn export_pose(
         let source_rig = build_source_rig(&posed, FRAME_SOURCE, SMD_SCALE)?;
         let p = root.join("smd").join(format!("{stem}.smd"));
         written.push(write_smd_reference(&posed, &source_rig, &p, true)?);
+    }
+    if let Some(clip) = animated {
+        // The rigged avatar in its bind pose with the expression's head textures and the one clip.
+        let mut rigged = avatar.clone();
+        for (index, file) in texture_files(avatar, &selection.expression)? {
+            rigged.materials[index].diffuse = file;
+        }
+        rigged.animations = vec![clip.clone()];
+        if clip.carryable_tracks.is_empty() {
+            rigged.meshes.retain(|m| !m.is_prop);
+        }
+        let rig = build_source_rig(&rigged, FRAME_XBOX, 1.0)?;
+        let p = root.join("animation").join(format!("{}.glb", safe_id(&clip.name)));
+        written.push(write_glb(&rigged, &rig, &p, &GlbOptions::default())?);
     }
     let expression = match &selection.expression {
         Expression::Named(n) => n.clone(),

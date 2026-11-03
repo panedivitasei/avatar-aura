@@ -47,6 +47,8 @@ pub struct Settings {
     pub tab: String,
     /// Off pairs each body clip with the face animation of the same name; on selects them separately.
     pub split_animations: bool,
+    /// Also writes the selected clip as an animated GLB.
+    pub export_animation: bool,
 }
 
 impl Settings {

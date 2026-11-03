@@ -493,8 +493,9 @@ pub fn today() -> String {
     chrono::Local::now().format("%m-%d-%Y").to_string()
 }
 
-/// The posed export of posed_export.py: a free pose or one clip frame with the chosen expression and the
-/// carryable at `prop`.
+/// The posed export of posed_export.py: a free pose or one clip frame with the chosen expression, the carryable
+/// at `prop` and, with `animation`, that clip as an animated GLB.
+#[allow(clippy::too_many_arguments)]
 pub fn export_posed(
     loaded: &Loaded,
     pose: PoseSource,
@@ -502,6 +503,7 @@ pub fn export_posed(
     formats: Formats,
     frame_label: String,
     prop: Option<(usize, i64)>,
+    animation: Option<usize>,
     destination: &Path,
 ) -> anyhow::Result<PosedOutcome> {
     let selection = PoseSelection {
@@ -510,6 +512,7 @@ pub fn export_posed(
         formats,
         frame_label,
         prop,
+        animation,
     };
     Ok(export_pose(&loaded.avatar, &selection, destination, &today())?)
 }
@@ -613,10 +616,12 @@ mod tests {
             formats.clone(),
             "10".into(),
             Some((clip, 10)),
+            Some(clip),
             &out,
         )
         .unwrap();
-        assert_eq!(posed.written.len(), 4);
+        assert_eq!(posed.written.len(), 5);
+        assert!(posed.root.join("animation").join("Cheer.glb").is_file());
 
         let viewer_names: Vec<String> = loaded.avatar.skeleton.iter().map(|j| j.name.clone()).collect();
         let rig = avatar_export::rig::build_source_rig(&loaded.avatar, avatar_export::rig::FRAME_XBOX, 1.0)
@@ -632,6 +637,7 @@ mod tests {
             selection(None, None, None),
             formats.clone(),
             "0".into(),
+            None,
             None,
             &out,
         )

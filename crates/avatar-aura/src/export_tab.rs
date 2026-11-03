@@ -939,6 +939,7 @@ impl ExportTab {
         // The carryable shows at the selected clip's frame, as in the viewer.
         let clip = if self.no_animation { None } else { self.scene_clip() };
         let prop = clip.map(|c| (c, i64::from(frame)));
+        let animation = clip.filter(|_| settings.export_animation);
         self.exporting = true;
         self.status = match &pose {
             Some(_) => format!("Exporting frame {frame}..."),
@@ -953,13 +954,15 @@ impl ExportTab {
                     formats,
                     frame.to_string(),
                     prop,
+                    animation,
                     &destination,
                 )
                 .map(|out| {
-                    (
-                        format!("Exported frame {frame} in {} formats.", out.written.len()),
-                        out.log,
-                    )
+                    let (count, extra) = match animation {
+                        Some(_) => (out.written.len() - 1, " and the animation"),
+                        None => (out.written.len(), ""),
+                    };
+                    (format!("Exported frame {frame} in {count} formats{extra}."), out.log)
                 }),
                 None => {
                     let mut stream = |line: String| reply.send(Msg::ExportLog(line));
@@ -1226,6 +1229,9 @@ impl ExportTab {
                     ui.add_space(15.0);
                 }
             });
+            ui.add_space(10.0);
+            let has_clip = !self.no_animation && self.clip.is_some();
+            widgets::checkbox(ui, &mut settings.export_animation, "Export animation (GLB)", 12.0, has_clip);
             ui.add_space(10.0 + 18.0 + 12.0);
             widgets::path_row(
                 ui,
