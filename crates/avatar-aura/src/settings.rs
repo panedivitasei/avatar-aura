@@ -96,8 +96,7 @@ impl Settings {
                 .unwrap_or_else(paths::default_packs);
         }
         if self.closet.is_empty() {
-            let closet = recomp.join("closet");
-            self.closet = if closet.is_dir() { closet.display().to_string() } else { paths::default_closet() };
+            self.closet = paths::default_closet();
         }
         if self.import_closet.is_empty() {
             self.import_closet = paths::default_closet();

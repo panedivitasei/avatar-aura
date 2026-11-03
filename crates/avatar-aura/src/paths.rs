@@ -53,15 +53,74 @@ fn avatar_dirs(installed: &str, flat: &[&str]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The installed AE's `avatarpack` folder first, then the recomp assets themselves and the exe folder.
+/// The pack folder the installed recomps read, then the installed AE's `avatarpack`, its assets and the exe folder.
 fn asset_roots() -> Vec<PathBuf> {
     let recomp = recomp_install_assets();
-    vec![recomp.join(AE_PACK_DIR), recomp, exe_dir()]
+    recomp_paths("avatar_asset_pack_dir")
+        .into_iter()
+        .chain([recomp.join(AE_PACK_DIR), recomp, exe_dir()])
+        .collect()
 }
 
-/// `Documents/JMstudios/Avatar Editor/assets`, where JMinstaller puts the recomp's game files.
+/// The installed AE's `assets`, where JMinstaller puts the recomp's game files.
 fn recomp_install_assets() -> PathBuf {
-    jmstudios_dir().join("Avatar Editor").join("assets")
+    install_dir("avatar-editor", "Avatar Editor").join("assets")
+}
+
+/// The recomps JMinstaller sets up: product id, default folder under `Documents/JMstudios`, config file.
+const RECOMPS: [(&str, &str, &str); 2] = [
+    ("avatar-editor", "Avatar Editor", "avatareditor.toml"),
+    ("cc2", "Crash Course 2", "crashcourse2.toml"),
+];
+
+/// The install folder from the product's uninstall entry, else its default under `Documents/JMstudios`.
+fn install_dir(product: &str, folder: &str) -> PathBuf {
+    install_location(product).unwrap_or_else(|| jmstudios_dir().join(folder))
+}
+
+/// A path setting from each installed recomp's config, Avatar Editor first.
+fn recomp_paths(key: &str) -> Vec<PathBuf> {
+    RECOMPS
+        .iter()
+        .filter_map(|(product, folder, config)| {
+            let dir = install_dir(product, folder);
+            let text = std::fs::read_to_string(dir.join(config)).ok()?;
+            let table: toml::Table = toml::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+            let value = table.get(key)?.as_str().filter(|v| !v.trim().is_empty())?;
+            Some(dir.join(expand(&value.replace('/', std::path::MAIN_SEPARATOR_STR))))
+        })
+        .collect()
+}
+
+/// `InstallLocation` from JMinstaller's uninstall entry for the product.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn install_location(product: &str) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let key = wide(&format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\JMstudios.{product}"));
+    let name = wide("InstallLocation");
+    let mut buf = [0u16; 1024];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: both names are NUL-terminated and `len` is the byte size of `buf`.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    let chars = (len as usize / 2).saturating_sub(1);
+    (status == 0 && chars > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..chars])))
+}
+
+#[cfg(not(windows))]
+fn install_location(_: &str) -> Option<PathBuf> {
+    None
 }
 
 /// The AvatarEditorRecomp assets folder: the install, else the packs folder when it carries the recomp files.
@@ -78,10 +137,11 @@ pub fn jmstudios_dir() -> PathBuf {
     home_dir().unwrap_or_default().join("Documents").join("JMstudios")
 }
 
-/// The saved avatar: `userdata/Avatar/Manifest` for installs, `userdata/avatar` or `avatars` for dev builds.
+/// The saved avatar: the recomps' avatar folder, `userdata/Avatar/Manifest`, or `userdata/avatar` or `avatars` for dev builds.
 pub fn default_manifest() -> String {
-    avatar_dirs("Manifest", &["avatar", "avatars"])
+    recomp_paths("avatar_data_dir")
         .into_iter()
+        .chain(avatar_dirs("Manifest", &["avatar", "avatars"]))
         .map(|d| d.join("avatar_manifest.bin"))
         .find(|m| m.is_file())
         .map(|m| m.display().to_string())
@@ -97,17 +157,15 @@ pub fn default_packs() -> String {
         .unwrap_or_default()
 }
 
-/// The shared `userdata/Avatar/Closet`, else a `closet` folder in an asset root; one with an index wins.
+/// The closet the recomps read, else the shared `userdata/Avatar/Closet`, made on the first import.
 pub fn default_closet() -> String {
-    let candidates: Vec<PathBuf> = std::iter::once(userdata().join("Avatar").join("Closet"))
-        .chain(asset_roots().into_iter().map(|r| r.join("closet")))
-        .collect();
-    candidates
-        .iter()
-        .find(|p| p.join("closet_index.tsv").is_file())
-        .or_else(|| candidates.iter().find(|p| p.is_dir()))
-        .map(|p| p.display().to_string())
-        .unwrap_or_default()
+    let shared = userdata().join("Avatar").join("Closet");
+    recomp_paths("avatar_closet_dir")
+        .into_iter()
+        .find(|p| p.is_dir())
+        .unwrap_or(shared)
+        .display()
+        .to_string()
 }
 
 fn project() -> Option<directories::ProjectDirs> {

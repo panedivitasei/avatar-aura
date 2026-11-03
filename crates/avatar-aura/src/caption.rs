@@ -1,4 +1,4 @@
-// Dark caption bar through DWM, the one place the app needs a Win32 call.
+// Dark caption bar through DWM.
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
