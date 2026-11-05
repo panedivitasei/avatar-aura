@@ -8,6 +8,7 @@ Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://gith
 - Mouth, eyes and brow expressions, rendered from your avatar.
 - Pose your avatar within the app.
 - Export your avatar to a common format. 
+- Support for props.
 
 **Import**
 - Reads STFS containers and `.bin` files with a live preview. 
