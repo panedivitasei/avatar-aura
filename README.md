@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/logo.png" alt="avatar aura" width="640"></p>
 
-Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://github.com/panedivitasei/AvatarEditorRecomp) and [CrashCourse2Recomp](https://github.com/panedivitasei/CrashCourse2Recomp)
+Desktop tool for Xbox 360 avatars for use with [AvatarEditorRecomp](https://github.com/panedivitasei/AvatarEditorRecomp)
 
 **Export**
 - Load your saved avatar and preview it with materials and animations.
